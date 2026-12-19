@@ -2,6 +2,7 @@ const $=id=>document.getElementById(id)
 const fields={first:'First name',last:'Last name',email:'Email',phone:'Phone',phoneCountry:'Phone country (full name)',address1:'Address line 1',address2:'Address line 2',city:'City',location:'Full location (city, region, country)',state:'State or province',zip:'Postal code',country:'Country',linkedin:'LinkedIn URL',github:'GitHub URL',website:'Portfolio URL',company:'Current company',title:'Current job title',school:'School or university',degree:'Degree',major:'Field of study'}
 
 const groups=[
+ ['Screening answers',{source:'How did you hear about us?',sourceDetail:'Source details',offers:'Outstanding offers or deadlines?',recentGpa:'Current or most recent GPA',gpaScale:'GPA scale for that answer'}],
  ['Contact and education',fields],
  ['Academic details',{educationStart:'School start date',graduation:'Expected graduation',gpa:'Current GPA',undergradGpa:'Undergraduate GPA'}],
  ['Previous work experience',{experience:'Previous experience summary'}],
@@ -50,9 +51,28 @@ async function readDoc(file){
 }
 async function init(){
  const {profile={},resume,resumes,transcript}=await chrome.storage.local.get(['profile','resume','resumes','transcript'])
- $('transcriptName').textContent=transcript?.name||'No transcript saved'
- $('transcript').onchange=()=>{$('clearTranscript').checked=false}
- $('clearTranscript').onchange=()=>{if($('clearTranscript').checked)$('transcript').value=''}
+ function showTranscript(doc){
+  $('transcriptName').textContent=doc?'Saved · '+doc.name:'No transcript saved'
+  $('clearTranscript').hidden=!doc
+  $('transcript').value=''
+ }
+ showTranscript(transcript)
+ $('transcript').onchange=()=>{$('transcriptStatus').textContent=''}
+ async function storeTranscript(remove){
+  const status=$('transcriptStatus')
+  const file=$('transcript').files[0]
+  if(!remove&&!file){status.textContent=' Choose a file first.';return}
+  $('saveTranscript').disabled=$('clearTranscript').disabled=true
+  try{
+   const doc=remove?null:await readDoc(file)
+   await chrome.storage.local.set({transcript:doc})
+   showTranscript(doc)
+   status.textContent=doc?' Transcript saved':' Transcript removed'
+  }catch(err){status.textContent=err.message}
+  finally{$('saveTranscript').disabled=$('clearTranscript').disabled=false}
+ }
+ $('saveTranscript').onclick=()=>storeTranscript(false)
+ $('clearTranscript').onclick=()=>{if(confirm('Remove the saved transcript from ApplyQueue?'))storeTranscript(true)}
  addDocs(resumes??(resume?[resume]:[]))
  $('saved').textContent=''
  const controls={}
@@ -63,7 +83,7 @@ async function init(){
   $('fields').append(h,grid)
   for(const [key,label] of Object.entries(items)){
    const wrap=document.createElement('label')
-   const binary=['authorized','sponsor','relocate'].includes(key)
+   const binary=['authorized','sponsor','relocate','offers'].includes(key)
    const input=document.createElement(binary?'select':key==='experience'?'textarea':'input')
    if(binary){
     input.add(new Option('Answer manually',''))
@@ -78,7 +98,7 @@ async function init(){
   }
  }
  const note=document.createElement('p')
- note.textContent='Authorization and sponsorship apply only to questions that explicitly name the saved job country. Check the country and answers before each application.'
+ note.textContent='Check the source, GPA, deadlines and work eligibility before each application. U.S. sponsorship questions may mention H-1B instead of naming the country.'
  $('fields').append(note)
  $('profile').oninput=dirty
  const save=$('profile').querySelector('.primary')
@@ -117,15 +137,7 @@ async function init(){
   const profile=Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,v.trim()]))
   try{
    const data={profile,resumes:docs,resume:null}
-   const file=$('transcript').files[0]
-   if(file)data.transcript=await readDoc(file)
-   else if($('clearTranscript').checked)data.transcript=null
    await chrome.storage.local.set(data)
-   if('transcript' in data){
-    $('transcriptName').textContent=data.transcript?.name||'No transcript saved'
-    $('transcript').value=''
-    $('clearTranscript').checked=false
-   }
    $('saved').textContent='Profile saved · '+docs.length+' résumés'
    $('notice').textContent=''
   }catch(err){$('saved').textContent=err.message}

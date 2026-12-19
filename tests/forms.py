@@ -129,6 +129,20 @@ with sync_playwright() as pw:
     assert page.input_value("#custom").endswith("academic.pdf")
     assert not page.input_value("#resume") and not page.input_value("#cover_letter")
     assert "manually" in page.evaluate(fill, {"transcript": doc})
+    page.set_content("""
+      <label>How did you hear about Example? <select><option value="">Choose</option>
+        <option value="social">Online - LinkedIn – Specify whether job post, employee post, or direct message</option></select></label>
+      <label>Please share additional detail for each option you selected above<input></label>
+      <label>Are you legally authorized to work in the United States?<input></label>
+      <label>Will you now, or in the future, require sponsorship for employment visa status (e.g. H1B status)?<input></label>
+      <label>Do you have any outstanding offers or deadlines?<input></label>
+      <label>Please list your current or most recent GPA:<input></label>
+      <label>Please specify the GPA scale:<input></label>""")
+    screening = dict(source="LinkedIn", sourceDetail="Sample post", workCountry="United States",
+                     authorized="No", sponsor="Yes", offers="Yes", recentGpa="3.25", gpaScale="4.0")
+    page.evaluate(fill, {"profile": screening})
+    assert page.locator('input,select').evaluate_all('els=>els.map(e=>e.value)') == [
+        "social", "Sample post", "No", "Yes", "Yes", "3.25", "4.0"]
     browser.close()
     print("All platform checks passed.")
 

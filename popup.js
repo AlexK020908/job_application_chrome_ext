@@ -35,7 +35,9 @@ async function init(){
   }catch{$('message').textContent='Open the application directly in an HTTPS tab and try again. Embedded or restricted pages may require manual entry.'}
  }
  $('fill').onclick=()=>ready?run({profile}):chrome.runtime.openOptionsPage()
+ $('transcriptSetup').onclick=()=>chrome.tabs.create({url:chrome.runtime.getURL('dashboard.html#academic')})
  if(transcript){
+  $('transcriptSetup').textContent='Manage transcript'
   $('attachTranscript').hidden=false
   $('attachTranscript').textContent='Attach transcript · '+transcript.name
   $('attachTranscript').onclick=()=>run({transcript})
@@ -137,6 +139,7 @@ async function applyFields({profile,resume,transcript}){
   const normalize=s=>clean(s).replace(/\b(u s a|u s|usa|us|united states of america)\b/g,'united states')
   const question=normalize(key)
   const country=normalize(profile.workCountry)
+  if(country==='united states'&&/^will you now or in the future require sponsorship for employment visa status e g h ?1 ?b status$/.test(question))return 'sponsor'
   if(country){
    const suffix=' in the '+country
    const q=question.replace(' in '+country,suffix)
@@ -149,6 +152,11 @@ async function applyFields({profile,resume,transcript}){
   }
  }
  const rules={
+ source:/^how did you hear about (us|this (job|role|position|opportunity)|[a-z0-9 ]{1,75})$/,
+ sourceDetail:/^please share additional detail for each option you selected above$/,
+ offers:/^do you have any outstanding offers or deadlines$/,
+ recentGpa:/^(please list your )?current or most recent gpa$/,
+ gpaScale:/^(please specify the )?gpa scale$/,
  graduation:/^(expected |anticipated )?(graduation date|date of graduation|graduation month year)$/,
  graduationYear:/^(expected |anticipated )?(graduation year|year of graduation)$/,
  undergradGpa:/^(undergraduate|undergrad|bachelor s) gpa$/,
@@ -179,6 +187,7 @@ async function applyFields({profile,resume,transcript}){
  function matchesOption(text,value,k){
   const a=clean(text),b=clean(value)
   if(a===b)return true
+  if(k==='source'&&/^linked ?in$/.test(b))return /^(online )?linked ?in( specify whether job post employee post or direct message| job post| jobs)?$/.test(a)
   if(k==='school'&&b.endsWith(' university')&&profile.city&&a===b+' in the city of '+clean(profile.city))return true
   if(k==='phoneCountry')return clean(text.split('+')[0])===b
   if(k==='location'&&profile.city&&profile.state&&profile.country){
@@ -196,7 +205,7 @@ async function applyFields({profile,resume,transcript}){
    el.click()
   }else{
    const box=el.closest('[class*="control"],[class*="Control"]')
-   if(!box||box.querySelector('[class*="singleValue"],[class*="single-value"],[class*="multiValue"]')||
+   if(!box||box.querySelector('[class*="singleValue"],[class*="single-value"],[class*="multiValue"],[class*="multi-value"]')||
       !box.querySelector('[class*="placeholder"],[class*="Placeholder"]'))return false
    el.scrollIntoView({block:'center'})
    el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0}))
@@ -217,7 +226,11 @@ async function applyFields({profile,resume,transcript}){
    if(options.length===1){
     options[0].click()
     await wait(100)
-    return button?clean(el.innerText)===clean(value):!!el.closest('[class*="control"],[class*="Control"]')?.querySelector('[class*="singleValue"],[class*="single-value"]')
+    if(button)return clean(el.innerText)===clean(value)
+    const control=el.closest('[class*="control"],[class*="Control"]')
+    const selected=control?.querySelector('[class*="singleValue"],[class*="single-value"],[class*="multiValue"],[class*="multi-value"]')
+    if(k==='source'&&selected)el.blur()
+    return !!selected
    }
   }
   if(button&&el.getAttribute('aria-expanded')==='true')el.click()
@@ -238,6 +251,7 @@ async function applyFields({profile,resume,transcript}){
  if(profile.graduation)profile.graduationYear=profile.graduation.slice(0,4)
  let count=0
  const review=new Set()
+ let sourceMatched=false,recentMatched=false
  for(const el of document.querySelectorAll('input,select,textarea,button[data-automation-id]')){
   if(!visible(el)||el.closest('form:has(input[type=password])'))continue
   const key=label(el).replace(/^(job application |applicant |candidate )/,'')
@@ -249,7 +263,7 @@ async function applyFields({profile,resume,transcript}){
    const question=clean(group.querySelector('legend')?.innerText||group.getAttribute('aria-label'))
    const k=screening(question)||(rules.relocate.test(question)?'relocate':'')
    const peers=[...group.querySelectorAll('input[type=radio]')].filter(r=>r.name===el.name)
-   if(!['authorized','sponsor','relocate'].includes(k)||!profile[k]||peers.some(r=>r.checked))continue
+   if(!['authorized','sponsor','relocate','offers'].includes(k)||!profile[k]||peers.some(r=>r.checked))continue
    if(clean(profile[k])===key&&peers.filter(r=>label(r)===key).length===1){
     el.click()
     if(el.checked)count++
@@ -263,8 +277,10 @@ async function applyFields({profile,resume,transcript}){
   if(!k&&(gh||lever)&&['current location','location city'].includes(key))k='location'
   if(!k&&!button)k=Object.keys(rules).find(k=>rules[k].test(key))
   if(!k)continue
-  if(el.type==='textarea'&&k!=='experience')continue
-  if(el.type==='number'&&!['gpa','undergradGpa','graduationYear','eduStartYear','eduEndYear','salary'].includes(k))continue
+  if(k==='sourceDetail'&&!sourceMatched)continue
+  if(k==='gpaScale'&&!recentMatched)continue
+  if(el.type==='textarea'&&!['experience','sourceDetail','source'].includes(k))continue
+  if(el.type==='number'&&!['recentGpa','gpaScale','gpa','undergradGpa','graduationYear','eduStartYear','eduEndYear','salary'].includes(k))continue
   if(el.type==='date'&&k!=='start')continue
   if(el.type==='month'&&k!=='graduation')continue
   if(gh&&k==='country'&&el.closest('[class*="phone"],[class*="Phone"]'))continue
@@ -275,15 +291,15 @@ async function applyFields({profile,resume,transcript}){
   }
   if(button||el.matches('input[role=combobox],input[list]')){
    if((wd&&button&&['country','state'].includes(k))||
-      (gh&&!button&&['phoneCountry','eduStartMonth','eduEndMonth','location','school','degree','major','relocate','authorized','sponsor'].includes(k))){
-    if(await choose(el,value,k)){count++;review.delete(key)}
+      (gh&&!button&&['phoneCountry','eduStartMonth','eduEndMonth','location','school','degree','major','relocate','authorized','sponsor','offers','source','gpaScale'].includes(k))){
+    if(await choose(el,value,k)){count++;review.delete(key);if(k==='source')sourceMatched=true}
     else review.add(key||k)
    }else review.add(key||k)
    continue
   }
   if(el.type==='select-one'){
-   const binary=['authorized','sponsor','relocate'].includes(k)
-   const match=[...el.options].filter(o=>!o.disabled&&o.value&&(binary?[o.text]:[o.text,o.value]).some(v=>clean(v)===clean(value)))
+   const binary=['authorized','sponsor','relocate','offers'].includes(k)
+   const match=[...el.options].filter(o=>!o.disabled&&o.value&&(binary?[o.text]:[o.text,o.value]).some(v=>matchesOption(v,value,k)))
    if(match.length!==1)continue
    value=match[0].value
   }else if(el.maxLength>=0&&value.length>el.maxLength)continue
@@ -292,7 +308,11 @@ async function applyFields({profile,resume,transcript}){
   setter.call(el,value)
   if(!el.validity.valid){setter.call(el,'');continue}
   fire(el)
-  if(el.value){count++;review.delete(key)}
+  if(el.value){
+   count++;review.delete(key)
+   if(k==='source')sourceMatched=true
+   if(k==='recentGpa')recentMatched=true
+  }
  }
  return prefix+'Filled '+count+' fields. Review all steps and submit manually.'+(wd?' Run again on each step.':'')+(review.size?'\nReview fields including '+[...review].slice(0,6).join(', ')+'.':'')+(document.querySelector('iframe')?'\nEmbedded forms may need to be opened separately.':'')
 }
