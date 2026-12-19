@@ -33,7 +33,50 @@ async function init(){
 }
 init()
 
-function applyFields({profile,resume}){
+async function applyFields({profile,resume}){
+ // Chrome serializes this function. Keep the adapters inside it.
+ const host=location.hostname
+ const domain=d=>host===d||host.endsWith('.'+d)
+ const wd=domain('myworkdayjobs.com')||domain('myworkdaysite.com')||
+   !!document.querySelector('[data-automation-id="legalNameSection_firstName"],[data-automation-id="jobApplicationPage"]')
+ const gh=domain('greenhouse.io')||domain('greenhouse.eu')||
+   !!document.querySelector('#grnhse_app form,form#application_form [name="job_application[first_name]"]')
+ const lever=domain('lever.co')||!!document.querySelector('form#application-form .application-question input[name="org"]')
+ const platform=wd?'Workday':gh?'Greenhouse':lever?'Lever':''
+ const prefix=platform?platform+' · ':''
+ const automation=el=>el.getAttribute('data-automation-id')||''
+ const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
+ const visible=el=>el.isConnected&&!el.matches(':disabled,[readonly],[aria-disabled=true]')&&
+   !el.closest('[hidden],[aria-hidden=true],[inert]')&&el.getClientRects().length&&getComputedStyle(el).visibility==='visible'
+ const workday={
+  legalNameSection_firstName:'first',legalNameSection_lastName:'last',
+  email:'email',emailAddress:'email',phoneNumber:'phone',
+  addressSection_addressLine1:'address1',addressSection_addressLine2:'address2',
+  addressSection_city:'city',addressSection_postalCode:'zip',addressSection_countryRegion:'state',
+  countryDropdown:'country',addressSection_country:'country'
+ }
+ const greenhouse={first_name:'first',last_name:'last',email:'email',phone:'phone',location:'location',
+   job_application_location:'location',applicant_location:'location',candidate_location:'location'}
+ const leverKeys={name:'full',email:'email',phone:'phone',org:'company',location:'location',current_location:'location',
+  'urls[LinkedIn]':'linkedin','urls[GitHub]':'github','urls[Portfolio]':'website','urls[Other website]':'website'}
+ function mapped(el){
+  if(wd){
+   const id=automation(el)
+   if(/^workExperience(?:-?1)?--(company|jobTitle)$/.test(id)){
+    const suffix=id.split('--')[1]
+    const current=document.querySelector('input[data-automation-id="'+id.split('--')[0]+'--currentlyWorkHere"]:checked')
+    if(current&&document.querySelectorAll('input[data-automation-id$="--'+suffix+'"]').length===1)
+     return suffix==='company'?'company':'title'
+   }
+   if(Object.hasOwn(workday,id))return workday[id]
+  }
+  if(gh){
+   const name=el.name.match(/^job_application\[(\w+)\]$/)?.[1]||el.name
+   for(const id of [el.id,name])if(Object.hasOwn(greenhouse,id))return greenhouse[id]
+  }
+  if(lever&&Object.hasOwn(leverKeys,el.name))return leverKeys[el.name]
+ }
+
  const clean=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/([a-z])([A-Z])/g,'$1 $2').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/ (required|optional)$/,'')
  function label(el){
   const ids=(el.getAttribute('aria-labelledby')||'').split(' ')
@@ -45,14 +88,20 @@ function applyFields({profile,resume}){
  function fire(el){
   for(const type of ['input','change'])el.dispatchEvent(new Event(type,{bubbles:true}))
  }
+ function isResume(el){
+  if(gh&&[el.id,el.name].some(s=>['resume','job_application_resume','job_application[resume]'].includes(s)))return true
+  if(lever&&el.name==='resume')return true
+  if(wd&&el.closest('[data-automation-id="resumeUpload"],[data-automation-id="resumeSection"],[data-automation-id="resumeUploadSection"]')&&!/cover|letter/.test(label(el)))return true
+  return /^(upload |attach |your )?(resume|cv|resume cv|cv resume|curriculum vitae)( file)?$/.test(label(el))
+ }
  if(resume){
-  const targets=[...document.querySelectorAll('input[type=file]')].filter(el=>!el.disabled&&/^(upload |attach |your )?(resume|cv|resume cv|cv resume|curriculum vitae)( file)?$/.test(label(el)))
+  const targets=[...document.querySelectorAll('input[type=file]')].filter(el=>!el.matches(':disabled')&&isResume(el))
   if(targets.length!==1||targets[0].files.length)return 'Choose your résumé manually. No single empty résumé field was identified.'
   const transfer=new DataTransfer()
   transfer.items.add(new File([Uint8Array.from(atob(resume.base64),c=>c.charCodeAt(0))],resume.name,{type:resume.type}))
   targets[0].files=transfer.files
   fire(targets[0])
-  return 'Résumé sent to the file field. Check that the site accepted it.'
+  return prefix+'Résumé sent to the file field. Check that the site accepted it.'
  }
  const rules={
  first:/^(legal )?(first name|firstname|given name)$/,
@@ -72,16 +121,66 @@ function applyFields({profile,resume}){
  degree:/^degree$/,major:/^(major|field of study)$/
  }
  if(profile.first&&profile.last)profile.full=profile.first+' '+profile.last
+ // Only choose a single exact match in a list belonging to the current control.
+ async function choose(el,value){
+  const button=el.tagName==='BUTTON'
+  if(button){
+   if(el.type==='submit'||!['','select','select one','choose one'].includes(clean(el.innerText)))return false
+   el.click()
+  }else{
+   const box=el.closest('[class*="control"],[class*="Control"]')
+   if(!box||box.querySelector('[class*="singleValue"],[class*="single-value"],[class*="multiValue"]')||
+      !box.querySelector('[class*="placeholder"],[class*="Placeholder"]'))return false
+   el.focus()
+   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
+   el.dispatchEvent(new Event('input',{bubbles:true}))
+  }
+  for(let i=0;i<12;i++){
+   await wait(100)
+   const id=el.getAttribute('aria-controls')||el.getAttribute('aria-owns')
+   const list=id?document.getElementById(id):el.parentElement?.querySelector('[role=listbox]')
+   if(!list)continue
+   const options=[...list.querySelectorAll('[role=option]')].filter(o=>visible(o)&&clean(o.textContent)===clean(value))
+   if(options.length===1){
+    options[0].click()
+    await wait(100)
+    return button?clean(el.innerText)===clean(value):!!el.closest('[class*="control"],[class*="Control"]')?.querySelector('[class*="singleValue"],[class*="single-value"]')
+   }
+  }
+  if(button&&el.getAttribute('aria-expanded')==='true')el.click()
+  else if(!button){
+   if(el.value===value){
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'')
+    el.dispatchEvent(new Event('input',{bubbles:true}))
+   }
+   el.blur()
+  }
+  return false
+ }
  let count=0
  const review=new Set()
- for(const el of document.querySelectorAll('input,select,textarea')){
-  if(el.matches(':disabled,[readonly],[aria-hidden=true]')||!el.getClientRects().length||getComputedStyle(el).visibility!=='visible')continue
+ for(const el of document.querySelectorAll('input,select,textarea,button[data-automation-id]')){
+  if(!visible(el)||el.closest('form:has(input[type=password])'))continue
   const key=label(el).replace(/^(job application |applicant |candidate )/,'')
   if(el.required&&!el.validity.valid)review.add(key||'unlabelled field')
-  if(el.value.trim()||!['text','tel','email','url','select-one'].includes(el.type)||el.matches('[role=combobox],[list]'))continue
-  const k=Object.keys(rules).find(k=>rules[k].test(key))
-  if(!k||!profile[k])continue
-  let value=profile[k]
+  const button=el.tagName==='BUTTON'
+  if(el.value.trim()||(!button&&!['text','tel','email','url','select-one'].includes(el.type)))continue
+  if(wd&&/^(workExperience|education)/.test(automation(el))&&!mapped(el))continue
+  let k=mapped(el)
+  if(!k&&(gh||lever)&&['current location','location city'].includes(key))k='location'
+  if(!k&&!button)k=Object.keys(rules).find(k=>rules[k].test(key))
+  if(!k)continue
+  if(gh&&k==='country'&&el.closest('[class*="phone"],[class*="Phone"]'))continue
+  let value=profile[k]||(k==='location'?profile.city:'')
+  if(!value)continue
+  if(button||el.matches('input[role=combobox],input[list]')){
+   if((wd&&button&&['country','state'].includes(k))||
+      (gh&&!button&&['location','school','degree','major'].includes(k))){
+    if(await choose(el,value)){count++;review.delete(key)}
+    else review.add(key||k)
+   }else review.add(key||k)
+   continue
+  }
   if(el.type==='select-one'){
    const match=[...el.options].filter(o=>!o.disabled&&o.value&&[o.text,o.value].some(v=>clean(v)===clean(value)))
    if(match.length!==1)continue
@@ -94,5 +193,5 @@ function applyFields({profile,resume}){
   fire(el)
   if(el.value){count++;review.delete(key)}
  }
- return 'Filled '+count+' fields. Review all steps and submit manually.'+(review.size?'\nCheck required fields including '+[...review].slice(0,6).join(', ')+'.':'')+(document.querySelector('iframe')?'\nEmbedded forms may need to be opened separately.':'')
+ return prefix+'Filled '+count+' fields. Review all steps and submit manually.'+(wd?' Run again on each step.':'')+(review.size?'\nReview fields including '+[...review].slice(0,6).join(', ')+'.':'')+(document.querySelector('iframe')?'\nEmbedded forms may need to be opened separately.':'')
 }

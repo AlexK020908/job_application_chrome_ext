@@ -1,5 +1,5 @@
 const $=id=>document.getElementById(id)
-const fields={first:'First name',last:'Last name',email:'Email',phone:'Phone',city:'City',state:'State or province',zip:'Postal code',country:'Country',linkedin:'LinkedIn URL',github:'GitHub URL',website:'Portfolio URL',company:'Current company',title:'Current job title',school:'School or university',degree:'Degree',major:'Field of study'}
+const fields={first:'First name',last:'Last name',email:'Email',phone:'Phone',address1:'Address line 1',address2:'Address line 2',city:'City',location:'Full location (city, region, country)',state:'State or province',zip:'Postal code',country:'Country',linkedin:'LinkedIn URL',github:'GitHub URL',website:'Portfolio URL',company:'Current company',title:'Current job title',school:'School or university',degree:'Degree',major:'Field of study'}
 async function init(){
  const {profile={},resume}=await chrome.storage.local.get(['profile','resume'])
  for(const [key,label] of Object.entries(fields)){
