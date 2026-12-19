@@ -1,5 +1,6 @@
 const $=id=>document.getElementById(id)
-const tabId=Number(location.hash.slice(1))
+const [tabPart,frameDocument]=location.hash.slice(1).split(':')
+const tabId=Number(tabPart)
 let page,documentId,profile,memory,scope
 const rows=[]
 const norm=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()
@@ -99,12 +100,13 @@ $('preview').onclick=()=>{
  }catch{$('feedback').textContent='Paste a JSON object with the original questions as keys.'}
 }
 async function start(){
- const [result]=await chrome.scripting.executeScript({target:{tabId},func:discover})
+ const target=frameDocument?{tabId,documentIds:[frameDocument]}:{tabId}
+ const [result]=await chrome.scripting.executeScript({target,func:discover})
  documentId=result.documentId
  page=result.result
  const url=new URL(page.url)
  if(url.protocol!=='https:')throw Error()
- scope='answers:'+url.origin+'/'+url.pathname.split('/')[1]
+ scope='answers:'+url.origin+'/'+(url.pathname==='/embed/job_app'?url.searchParams.get('for'):url.pathname.split('/')[1])
  const data=await chrome.storage.local.get(['profile',scope])
  profile={...data.profile,graduationYear:data.profile?.graduation?.slice(0,4),graduationYear2:data.profile?.graduation2?.slice(0,4)}
  memory=data[scope]||{}

@@ -3,24 +3,40 @@ $('manage').onclick=()=>chrome.runtime.openOptionsPage()
 async function init(){
  const [tab]=await chrome.tabs.query({active:true,currentWindow:true})
  const {jobs=[],profile={},resume,resumes,transcript}=await chrome.storage.local.get(['jobs','profile','resume','resumes','transcript'])
- $('review').onclick=()=>{
+ $('review').onclick=async()=>{
   if(!tab.url?.startsWith('https://')){$('message').textContent='Open an HTTPS application first.';return}
-  chrome.tabs.create({url:chrome.runtime.getURL('review.html#'+tab.id)})
+  try{
+   const dest=await destination()
+   chrome.tabs.create({url:chrome.runtime.getURL('review.html#'+tab.id+(dest.documentIds?':'+dest.documentIds[0]:''))})
+  }catch{frameHelp()}
  }
  const target=$('jobTarget'),done=$('done')
- const currentKey=jobKey(tab.url)
+ const pageKey=jobKey(tab.url)
+ const original=(await chrome.storage.session?.get('job:'+tab.id))?.['job:'+tab.id]
+ const redirected=pageKey&&original&&!jobs.some(j=>jobKey(j.url)===pageKey)&&jobs.some(j=>jobKey(j.url)===original)
+ const currentKey=redirected?original:pageKey
  function renderQueue(list,selected=currentKey){
+  list=uniqueJobs(list)
   const pending=list.filter(j=>!j.done)
   const current=list.find(j=>jobKey(j.url)===currentKey)
   const chosen=list.find(j=>jobKey(j.url)===selected)
-  const next=pending.find(j=>jobKey(j.url)!==selected)
+  const next=nextPending(list,selected)
   $('next').hidden=!next
-  $('next').onclick=()=>chrome.tabs.create({url:next.url})
-  target.hidden=!!current||(!pending.length&&!chosen)
-  target.replaceChildren(new Option(currentKey?'Add this page as applied':'Choose a queued job',currentKey))
+  $('next').disabled=false
+  $('next').onclick=async()=>{
+   $('next').disabled=true
+   try{
+    const {jobs:latest=[]}=await chrome.storage.local.get('jobs')
+    const job=nextPending(latest,selected)
+    if(job)await openQueuedJob(job.url)
+    else renderQueue(latest,selected)
+   }finally{$('next').disabled=false}
+  }
+  target.hidden=(!redirected&&!!current)||(!pending.length&&!chosen)
+  target.replaceChildren(new Option(pageKey?'Add this page as applied':'Choose a queued job',pageKey))
   for(const job of pending)target.add(new Option(job.url,jobKey(job.url)))
-  if(!current&&chosen?.done)target.add(new Option(chosen.url,selected))
-  target.value=current?currentKey:selected
+  if(chosen?.done)target.add(new Option(chosen.url,selected))
+  target.value=selected
   target.onchange=()=>renderQueue(list,target.value)
   done.disabled=!selected
   done.textContent=chosen?.done?'Applied ✓ · Undo':'Mark applied'
@@ -28,12 +44,13 @@ async function init(){
    (!current&&currentKey&&!pending.length?' · Adds this page to your queue':'')
   done.onclick=async()=>{
    done.disabled=true
+   $('next').disabled=true
    try{
     const {jobs:latest=[]}=await chrome.storage.local.get('jobs')
     const matches=latest.filter(j=>jobKey(j.url)===selected)
     if(matches.length){
      for(const item of matches)item.done=!chosen?.done
-    }else if(selected===currentKey&&currentKey&&!chosen){
+    }else if(selected===pageKey&&pageKey&&!chosen){
      latest.push({url:tab.url,done:true})
     }else return renderQueue(latest)
     await chrome.storage.local.set({jobs:latest})
@@ -41,6 +58,7 @@ async function init(){
    }catch{
     $('queue').textContent='Could not save. Try again.'
     done.disabled=false
+    $('next').disabled=false
    }
   }
  }
@@ -48,6 +66,52 @@ async function init(){
  const ready=Object.values(profile).some(Boolean)
  $('title').textContent=ready?'Ready to fill':'Set up your profile'
  $('summary').textContent=ready?'Use on trusted job forms only. Check all answers before submitting.':'Save your information once to reuse it across applications.'
+ const permission={origins:['https://job-boards.greenhouse.io/*']}
+ const enable=$('enableFrame')
+ const inspect=async()=>{
+  if(!tab.url?.startsWith('https://')||!chrome.permissions)return null
+  const [top]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
+   const frame=document.querySelector('iframe#grnhse_iframe,iframe[src^="https://job-boards.greenhouse.io/embed/job_app"]')
+   if(!frame)return document.querySelector('#grnhse_app')&&new URL(location.href).searchParams.has('gh_jid')?'loading':null
+   const u=new URL(frame.src,location.href)
+   if(u.origin!=='https://job-boards.greenhouse.io'||u.pathname!=='/embed/job_app')return null
+   const id=u.searchParams.get('token'),board=u.searchParams.get('for')
+   const expected=new URL(location.href).searchParams.get('gh_jid')
+   if(!board||!id||expected&&id!==expected)return 'loading'
+   return {id,board}
+  }})
+  return top.result
+ }
+ function frameHelp(){
+  $('message').textContent='Wait for the application to load, then reopen ApplyQueue. Enable embedded Greenhouse if prompted.'
+ }
+ async function destination(){
+  const frame=await inspect()
+  if(!frame)return {tabId:tab.id}
+  if(frame==='loading')throw Error()
+  if(!await chrome.permissions.contains(permission)){enable.hidden=false;throw Error()}
+  // Probe metadata only. Profile data and files go to exactly one matching document.
+  const probes=await chrome.scripting.executeScript({target:{tabId:tab.id,allFrames:true},func:(id,board)=>{
+   const u=new URL(location.href)
+   return window!==top&&u.origin==='https://job-boards.greenhouse.io'&&u.pathname==='/embed/job_app'&&
+    u.searchParams.get('token')===id&&u.searchParams.get('for')===board&&!!document.querySelector('form.application--form')
+  },args:[frame.id,frame.board]})
+  const hits=probes.filter(p=>p.result===true&&p.documentId)
+  if(hits.length!==1)throw Error()
+  return {tabId:tab.id,documentIds:[hits[0].documentId]}
+ }
+ enable.onclick=async()=>{
+  if(await chrome.permissions.request(permission)){
+   enable.hidden=true
+   $('message').textContent='Enabled. Click Fill this page.'
+  }else $('message').textContent='Chrome needs Greenhouse access to fill this embedded form.'
+ }
+ inspect().then(async frame=>{
+  if(!frame)return
+  if(frame==='loading')return frameHelp()
+  enable.hidden=await chrome.permissions.contains(permission)
+  $('summary').textContent='Embedded Greenhouse application · '+frame.board
+ }).catch(()=>{})
  if(!ready)$('fill').textContent='Set up profile'
  const docs=resumes??(resume?[resume]:[])
  $('picker').hidden=!docs.length
@@ -62,9 +126,10 @@ async function init(){
   $('fill').disabled=true
   try{
    if(!tab.url?.startsWith('https://'))throw Error()
-   const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:applyFields,args:[data]})
+   const dest=await destination()
+   const [{result}]=await chrome.scripting.executeScript({target:dest,func:applyFields,args:[data]})
    $('message').textContent=result
-  }catch{$('message').textContent='Open the application directly in an HTTPS tab and try again. Embedded or restricted pages may require manual entry.'}
+  }catch{frameHelp()}
   finally{$('fill').disabled=false}
  }
  $('fill').onclick=()=>{
@@ -192,6 +257,10 @@ async function applyFields({profile,resume,transcript}){
   }
  }
  const rules={
+ universityDates:/^start month year of university and end month year of university$/,
+ languages:/^preferred programming languages?( s)?$/,
+ location:/^where are you currently located$/,
+ noOffer:/^do you currently have an offer if so what is your deadline to make a decision by$/,
  source:/^how did you hear about (us|this (job|role|position|opportunity)|[a-z0-9 ]{1,75})$/,
  sourceDetail:/^please share additional detail for each option you selected above$/,
  offers:/^do you have any outstanding offers or deadlines$/,
@@ -220,8 +289,8 @@ async function applyFields({profile,resume,transcript}){
  proudProject:/^what are you most proud of building( feel free to share a link or demo)?$/,
  website:/^(website|personal website|portfolio|portfolio website)( link| url)?$/,
  company:/^current (company|employer)$/,title:/^current (job )?title$/,
- school:/^(school|university|college|school or university|school university)$/,
- degree:/^degree$/,major:/^(major|field of study)$/
+ school:/^(school|university|college|school or university|school university|current university)$/,
+ degree:/^degree$/,major:/^(major|majors|major s|field of study)$/
  }
  if(profile.first&&profile.last)profile.full=profile.first+' '+profile.last
  // Only choose a single exact match in a list belonging to the current control.
@@ -299,6 +368,8 @@ async function applyFields({profile,resume,transcript}){
  }
  }
  addDates(profile)
+ if(profile.eduStartYear&&profile.eduEndYear)profile.universityDates=profile.educationStart.split('-').reverse().join('/')+' – '+profile.graduation.split('-').reverse().join('/')
+ if(profile.offers==='No')profile.noOffer='No'
  if(profile.graduation)profile.graduationYear=profile.graduation.slice(0,4)
  let count=0
  const review=new Set()
@@ -508,7 +579,7 @@ async function applyFields({profile,resume,transcript}){
   if(!k)continue
   if(k==='sourceDetail'&&!sourceMatched)continue
   if(k==='gpaScale'&&!recentMatched)continue
-  if(el.type==='textarea'&&!['experience','sourceDetail','source','proudProject','github'].includes(k))continue
+  if(el.type==='textarea'&&!['experience','sourceDetail','source','proudProject','github','sponsor','universityDates','languages'].includes(k))continue
   if(el.type==='number'&&!['recentGpa','gpaScale','gpa','undergradGpa','graduationYear','eduStartYear','eduEndYear','salary'].includes(k))continue
   if(el.type==='date'&&k!=='start')continue
   if(el.type==='month'&&k!=='graduation')continue
@@ -543,5 +614,5 @@ async function applyFields({profile,resume,transcript}){
    if(k==='recentGpa')recentMatched=true
   }
  }
- return prefix+'Filled '+count+' fields. Review all steps and submit manually.'+(wd?' Run again on each step.':'')+(review.size?'\nReview fields including '+[...review].slice(0,6).join(', ')+'.':'')+(document.querySelector('iframe')?'\nEmbedded forms may need to be opened separately.':'')
+ return prefix+'Filled '+count+' fields. Review all steps and submit manually.'+(wd?' Run again on each step.':'')+(review.size?'\nReview fields including '+[...review].slice(0,6).join(', ')+'.':'')+(!gh&&document.querySelector('iframe')?'\nEmbedded forms may need to be opened separately.':'')
 }

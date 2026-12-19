@@ -3,6 +3,7 @@ const fields={first:'First name',last:'Last name',email:'Email',phone:'Phone',ph
 
 const groups=[
  ['Application questions',{visaChoice:'U.S. sponsorship when H-1B / Canadian is a separate option',officeChoice:'NYC or SF preference'}],
+ ['Technical preferences',{languages:'Preferred programming languages'}],
  ['Project highlight',{proudProject:'What are you most proud of building?'}],
  ['Screening answers',{source:'How did you hear about us?',sourceDetail:'Source details',offers:'Outstanding offers or deadlines?',recentGpa:'Current or most recent GPA',gpaScale:'GPA scale for that answer'}],
  ['Contact and education',fields],
@@ -169,20 +170,26 @@ async function init(){
 async function render(){
  const {jobs=[]}=await chrome.storage.local.get('jobs')
  $('list').replaceChildren()
- for(const job of jobs){
+ for(const job of uniqueJobs(jobs)){
   const row=document.createElement('div'),a=document.createElement('a')
   row.className='row'
   a.href=job.url
   a.textContent=job.url
   a.target='_blank'
   a.rel='noreferrer'
+  a.onclick=e=>{
+   if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey)return
+   e.preventDefault()
+   openQueuedJob(job.url)
+  }
   row.append(a)
   for(const label of [job.done?'Applied ✓ · Undo':'Mark applied','Remove']){
    const button=document.createElement('button')
    button.textContent=label
    button.onclick=async()=>{
     const {jobs=[]}=await chrome.storage.local.get('jobs')
-    await chrome.storage.local.set({jobs:label==='Remove'?jobs.filter(j=>j.url!==job.url):jobs.map(j=>j.url===job.url?{...j,done:!j.done}:j)})
+    const same=j=>jobKey(j.url)===jobKey(job.url)
+    await chrome.storage.local.set({jobs:label==='Remove'?jobs.filter(j=>!same(j)):jobs.map(j=>same(j)?{...j,done:!job.done}:j)})
    }
    row.append(button)
   }

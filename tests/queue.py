@@ -7,10 +7,15 @@ with sync_playwright() as p:
     view = browser.new_page(viewport={"width":350, "height":550})
     view.set_default_timeout(2500)
     view.add_init_script("""
-      chrome.tabs={query:async()=>[{id:2,url:localStorage.active}]}
+      chrome.tabs={query:async()=>[{id:Number(localStorage.tab||2),url:localStorage.active}],
+        create:async({url})=>{localStorage.opened=url;return {id:7}},
+        update:async id=>{localStorage.tab=id}}
       chrome.storage={local:{
         get:async()=>({jobs:JSON.parse(localStorage.jobs||'[]')}),
         set:async data=>localStorage.jobs=JSON.stringify(data.jobs)
+      },session:{
+        set:async obj=>{localStorage.tabs=JSON.stringify(obj)},
+        get:async()=>JSON.parse(localStorage.tabs||'{}')
       }}
     """)
     view.goto((root/'popup.html').as_uri())
@@ -41,5 +46,27 @@ with sync_playwright() as p:
     assert jobs()==[dict(url=other,done=True)]
     view.click('#done')
     assert not jobs()[0]['done']
-    print('Queue matching, direct tracking, redirect selection and undo passed')
+    board='https://job-boards.greenhouse.io/example/jobs/123456'
+    tower='https://example.org/jobs/?gh_jid=123456'
+    last='https://example.org/job?id=13'
+    open_page(base,[other,base,board,tower,last])
+    view.click('#done')
+    view.click('#next')
+    assert view.evaluate('localStorage.opened')==board
+    view.evaluate("localStorage.active='https://example.org/thanks'")
+    view.reload()
+    view.click('#done')
+    assert [j['done'] for j in jobs()]==[False,True,True,True,False]
+    view.click('#next')
+    assert view.evaluate('localStorage.opened')==last
+    view.evaluate('localStorage.active=localStorage.opened')
+    view.reload()
+    view.click('#done')
+    view.click('#next')
+    assert view.evaluate('localStorage.opened')==other
+    view.evaluate('localStorage.active=localStorage.opened')
+    view.reload()
+    view.click('#done')
+    assert view.is_hidden('#next') and all(j['done'] for j in jobs())
+    print('Queue matching, redirects, duplicate links, wraparound and completion passed')
     browser.close()

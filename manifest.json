@@ -1,7 +1,8 @@
 {
   "manifest_version": 3,
   "name": "ApplyQueue",
-  "version": "1.10.0",
+  "version": "1.11.0",
+  "optional_host_permissions": ["https://job-boards.greenhouse.io/*"],
   "description": "Fill application fields on request and track job links locally.",
   "permissions": [
     "storage",
