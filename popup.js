@@ -3,6 +3,10 @@ $('manage').onclick=()=>chrome.runtime.openOptionsPage()
 async function init(){
  const [tab]=await chrome.tabs.query({active:true,currentWindow:true})
  const {jobs=[],profile={},resume,resumes,transcript}=await chrome.storage.local.get(['jobs','profile','resume','resumes','transcript'])
+ $('review').onclick=()=>{
+  if(!tab.url?.startsWith('https://')){$('message').textContent='Open an HTTPS application first.';return}
+  chrome.tabs.create({url:chrome.runtime.getURL('review.html#'+tab.id)})
+ }
  const pending=jobs.filter(j=>!j.done)
  const current=pending.find(j=>j.url===tab.url)
  const next=pending.find(j=>j!==current)

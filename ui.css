@@ -5,3 +5,10 @@ select,input[type=date],input[type=month]{background:white;color:inherit;width:1
 #picker{margin-top:16px}#attach{width:100%}.row label{flex:1;min-width:0;overflow-wrap:anywhere}
 #fields h3{margin:24px 0 10px}#fields p{font-size:14px;margin-top:0}
 #library small{display:block}#saved{display:block;margin-top:8px}
+
+.reviewActions{display:flex;align-items:center;gap:20px;flex-wrap:wrap}
+#rows textarea{height:68px;resize:vertical}
+#rows section{margin:14px 0;padding:18px}
+#rows strong{display:block;margin-bottom:8px}
+footer{position:sticky;bottom:0;background:#f4f6f3;padding:14px 0;border-top:1px solid #ccdcd6}
+footer p{margin:5px 0}
