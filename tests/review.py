@@ -28,14 +28,14 @@ with sync_playwright() as p:
         if file=='review.html':
             html=(root/file).read_text(encoding='utf8').replace('<main>','<iframe src="/job"></iframe><main>')
             return req.fulfill(body=html,content_type='text/html')
-        if file in ['discover.js','review.js','ui.css']:
+        if file in ['discover.js','adaptive.js','review.js','ui.css']:
             return req.fulfill(path=root/file)
         req.abort()
     view.route("**/*",route)
     view.add_init_script("""
       chrome.storage={local:{
         get:async()=>({profile:{school:'Test U'},...JSON.parse(localStorage.answers||'{}')}),
-        set:async data=>localStorage.answers=JSON.stringify(data),
+        set:async data=>localStorage.answers=JSON.stringify({...JSON.parse(localStorage.answers||"{}"),...data}),
         remove:async()=>localStorage.removeItem('answers')
       }}
       const execute=async args=>{
@@ -62,7 +62,8 @@ with sync_playwright() as p:
     view.click('#ai')
     view.get_by_text('AI draft · verify').first.wait_for()
     assert not app.input_value('#school')
-    cards.nth(2).locator('select').select_option(label='Day')
+    cards.first.get_by_label('Auto-fill this question across sites').check()
+    cards.nth(2).locator('select').first.select_option(label='Day')
     cards.nth(3).locator('select').select_option(label='Yes')
     for i in [0,1,2,3,4]:
         cards.nth(i).get_by_label('Fill',exact=True).check()
@@ -74,6 +75,7 @@ with sync_playwright() as p:
     assert app.input_value('#other')=='already answered' and app.get_by_label('Day').is_checked()
     assert app.locator('button[aria-pressed=true]').count()==1 and not app.evaluate('Boolean(window.sent)')
 
+    assert 'school' in view.evaluate("Object.values(JSON.parse(localStorage.answers).fieldLinks)")
     view.reload()
     view.get_by_text('Remembered',exact=True).wait_for()
     assert cards.nth(1).locator('textarea').input_value()=='Sample draft'

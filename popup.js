@@ -148,9 +148,18 @@ async function init(){
   try{
    if(!tab.url?.startsWith('https://'))throw Error()
    const dest=await destination()
-   const [{result}]=await chrome.scripting.executeScript({target:dest,func:applyFields,args:[data]})
+   const [{result,documentId}]=await chrome.scripting.executeScript({target:dest,func:applyFields,args:[data]})
    if(!result)throw Error('Autofill stopped before returning a result.')
    $('message').textContent=result
+   if(data.profile&&documentId){
+    try{
+     const extra=await adaptPage(tab.id,documentId,data.profile)
+     if(extra){
+      const base=Number(result.match(/Filled (\d+)/)?.[1]||0)
+      $('message').textContent='Filled '+(base+extra)+' fields, including '+extra+' adaptive matches. Check remaining questions before submitting.'
+     }
+    }catch{$('message').textContent=result+' Additional matching stopped. Try Review remaining questions.'}
+   }
   }catch(err){frameHelp(err)}
   finally{$('fill').disabled=false}
  }

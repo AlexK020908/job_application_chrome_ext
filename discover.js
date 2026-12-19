@@ -1,13 +1,25 @@
 // Serialized into the isolated world. Return only empty fields and visible labels.
 async function discover(request){
- const norm=s=>String(s||'').replace(/\s+/g,' ').replace(/\s*\*$/,'').trim()
+ const norm=s=>String(s||'').replace(/\s+/g,' ').replace(/[\s*✱]+$/,'').trim()
  const shown=e=>e&&e.getClientRects().length&&getComputedStyle(e).visibility==='visible'&&!e.closest('[hidden],[aria-hidden=true],[inert],form:has(input[type=password])')
  const title=e=>norm(e?.innerText||e?.textContent)
  const accessible=e=>norm(e.getAttribute('aria-label')||e.getAttribute('aria-labelledby')?.split(' ').map(id=>title(document.getElementById(id))).join(' '))
  const caption=e=>{
   const copy=e.labels?.[0]?.cloneNode(true)
-  copy?.querySelectorAll('input,textarea,button,select').forEach(n=>n.remove())
+  copy?.querySelectorAll('input,textarea,button,select,script,style,svg,[aria-hidden=true]').forEach(n=>n.remove())
   return title(copy)||accessible(e)
+ }
+ // Some form builders render the prompt and its control in sibling wrappers.
+ // Stop before crossing a second question.
+ function nearby(e){
+  for(let node=e.parentElement,depth=0;node&&depth<5&&node!==document.body;node=node.parentElement,depth++){
+   if(node.querySelectorAll('input:not([type=hidden]),textarea,select').length>1)break
+   const headings=[...node.querySelectorAll('label,legend,[class*="label" i],[class*="question-title" i],h3,h4,p,strong')].filter(n=>shown(n)&&!n.contains(e)&&!n.closest('[role=listbox]'))
+   const unique=[...new Set(headings.map(title).filter(Boolean))]
+   if(unique.length===1)return unique[0]
+   if(unique.length>1)break
+  }
+  return norm(e.placeholder).match(/^(type|select|enter|search|choose|start)\b/i)?'':norm(e.placeholder)
  }
  const found=[],seen=new Set()
  const blocked=/\b(consent|policy|agree|acknowledge|certify|signature|declare|password|passcode|social security|ssn|captcha|privacy|terms|attest|verification code|credit card)\b/i
@@ -17,7 +29,7 @@ async function discover(request){
   const heading=group?.querySelector('legend,.ashby-application-form-question-title,:scope > label')
   const section=title(heading)||group&&accessible(group)
   const localHeading=el.parentElement?.parentElement?.querySelector(':scope > .ashby-application-form-question-title')
-  let q=caption(el)||title(localHeading)||section,kind=el.type,peers=[],options=[]
+  let q=caption(el)||title(localHeading)||nearby(el)||section,kind=el.type,peers=[],options=[]
   const description=title(group?.querySelector('.ashby-application-form-question-description')).slice(0,450)
   if(el.matches('button[aria-pressed]')){
    if(!group||seen.has(group))continue
@@ -32,7 +44,8 @@ async function discover(request){
    if(peers.length<2||peers.some(n=>n.checked||n.disabled))continue
    seen.add(group);options=peers.map(caption);q=section
   }else{
-   if(!['text','url','tel','number','email','date','month','textarea','select-one'].includes(kind)||el.value.trim())continue
+   if(!['text','url','tel','number','email','date','month','textarea','select-one'].includes(kind))continue
+   if(el.value.trim()&&!(kind==='select-one'&&el.selectedOptions[0]?.disabled&&/^select|^choose/i.test(el.selectedOptions[0].text)))continue
    if(el.matches('[role=combobox]')){
     if(el.closest('.select__control')?.querySelector('.select__single-value,.select__multi-value'))continue
     kind='search'
@@ -42,7 +55,8 @@ async function discover(request){
   if(!q||blocked.test(q)||q.length>500||options.length>250||options.some(o=>!o)||new Set(options).size!==options.length)continue
   const id=el.id||group?.getAttribute('data-field-entry-id')||el.name||''
   const key=JSON.stringify([q,kind,options,description,id])
-  found.push({key,q,kind,options,description,el,peers})
+  const hints=norm([el.autocomplete,el.name,el.id].filter(Boolean).join(' ')).slice(0,160)
+  found.push({key,q,kind,options,description,hints,el,peers})
  }
  if(!request)return {url:location.href,title:document.title,fields:found.filter(f=>found.filter(x=>x.key===f.key).length===1).map(({el,peers,...f})=>f)}
  if(location.href!==request.url)return 'Page changed'

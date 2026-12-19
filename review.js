@@ -1,7 +1,7 @@
 const $=id=>document.getElementById(id)
 const [tabPart,frameDocument]=location.hash.slice(1).split(':')
 const tabId=Number(tabPart)
-let page,documentId,profile,memory,scope
+let page,documentId,profile,memory,scope,fieldLinks
 const rows=[]
 const norm=s=>s.toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()
 const privateQuestion=q=>/race|ethnic|gender|sexual|disabil|veteran|religio|orientation|pronoun|health|nationality|citizen|household|parents|school meals|protected|identity|identify|birth|background|marital|accommodation/i.test(q)
@@ -42,7 +42,8 @@ function render(f){
   for(const option of f.options)input.add(new Option(option,option))
  }else input.placeholder=f.kind==='search'?'Exact dropdown option':'Write an answer'
  const saved=!manual(f.q)&&memory[key]
- const guess=saved||(!manual(f.q)&&!f.options.length&&f.q.length<85?suggest(f.q):'')
+ const match=!manual(f.q)&&adaptive.infer(f,profile,fieldLinks)
+ const guess=saved||match?.value||(!manual(f.q)&&!f.options.length&&f.q.length<85?suggest(f.q):'')
  if(guess){
   input.value=guess
   status.textContent=saved?'Remembered':'Profile suggestion'
@@ -51,23 +52,41 @@ function render(f){
  if(f.description)card.append(element('p',f.description))
  const line=element('div')
  line.className='reviewActions'
- if(!f.options.length&&!manual(f.q)){
+ const learn=toggle('Auto-fill this question across sites')
+ let binding=''
+ if(!manual(f.q)&&(!f.options.length||adaptive.eligible(f))){
   const pick=element('select')
   pick.setAttribute('aria-label','Use a profile value')
   pick.add(new Option('Use a profile value…',''))
   for(const [k,v] of Object.entries(profile)){
    if(!v||typeof v!=='string'||/^di[A-Z]/.test(k)||['authorized','sponsor','authType','visaChoice'].includes(k))continue
-   pick.add(new Option(k.replace(/([A-Z])/g,' $1')+' · '+v.slice(0,65),v))
+   if(f.options.length&&!adaptive.choice(f,k,profile))continue
+   pick.add(new Option(k.replace(/([A-Z])/g,' $1')+' · '+v.slice(0,65),k))
   }
-  pick.onchange=()=>{if(pick.value){input.value=pick.value;status.textContent='From profile';pick.selectedIndex=0}}
+  learn.label.hidden=true
+  pick.onchange=()=>{
+   binding=pick.value
+   learn.input.checked=false
+   learn.label.hidden=!adaptive.eligible(f)||!adaptive.keys.includes(binding)
+   if(binding){
+    input.value=adaptive.choice(f,binding,profile)
+    status.textContent='From profile'
+   }
+  }
+  input.oninput=()=>{pick.selectedIndex=0;binding='';learn.input.checked=false;learn.label.hidden=true}
+  if(match?.key&&!saved&&adaptive.keys.includes(match.key)){
+   pick.value=match.key
+   pick.onchange()
+  }
   line.append(pick)
+  if(adaptive.eligible(f))line.append(learn.label)
  }
  line.append(use.label)
  if(!manual(f.q))line.append(save.label,ask.label)
  line.append(status)
  card.append(input,line)
  $('rows').append(card)
- rows.push({f,input,use:use.input,save:save.input,ask:ask.input,key,status})
+ rows.push({f,input,use:use.input,save:save.input,ask:ask.input,key,status,learn:learn.input,binding:()=>binding})
 }
 function requested(){
  return rows.filter(r=>r.ask.checked&&!manual(r.f.q))
@@ -107,13 +126,19 @@ async function start(){
  const url=new URL(page.url)
  if(url.protocol!=='https:')throw Error()
  scope='answers:'+url.origin+'/'+(url.pathname==='/embed/job_app'?url.searchParams.get('for'):url.pathname.split('/')[1])
- const data=await chrome.storage.local.get(['profile',scope])
- profile={...data.profile,graduationYear:data.profile?.graduation?.slice(0,4),graduationYear2:data.profile?.graduation2?.slice(0,4)}
+ const data=await chrome.storage.local.get(['profile',scope,'fieldLinks'])
+ profile=adaptive.profileValues(data.profile||{})
+ fieldLinks=data.fieldLinks||{}
  memory=data[scope]||{}
  $('site').textContent=page.title+' · '+url.hostname
  page.fields.forEach(render)
  $('note').textContent=rows.length?rows.length+' unanswered fields. Chrome AI uses local profile details and may need a model download.':'No supported empty fields found. Check the page for custom controls and file uploads.'
  $('apply').disabled=!rows.length
+ $('unlink').onclick=async()=>{
+  if(!confirm('Clear all learned question links across sites? Your profile stays saved.'))return
+  await chrome.storage.local.remove('fieldLinks')
+  location.reload()
+ }
  $('ai').disabled=!rows.length
  $('forget').onclick=async()=>{
   if(!confirm('Forget saved answers for this site section?'))return
@@ -135,6 +160,14 @@ $('apply').onclick=async()=>{
    if(result.result==='Filled'||result.result==='Verify selection'){
     filled++
     r.use.checked=false
+    const binding=r.binding()
+    if(result.result==='Filled'&&r.learn.checked&&adaptive.keys.includes(binding)&&adaptive.eligible(r.f)&&
+       adaptive.choice(r.f,binding,profile)===value){
+     const current=await chrome.storage.local.get('fieldLinks')
+     fieldLinks={...current.fieldLinks,[adaptive.signature(r.f)]:binding}
+     await chrome.storage.local.set({fieldLinks})
+     r.status.textContent='Filled · profile link saved'
+    }
     if(r.save.checked&&!manual(r.f.q)&&result.result==='Filled'){
      memory[r.key]=value
      await chrome.storage.local.set({[scope]:memory})

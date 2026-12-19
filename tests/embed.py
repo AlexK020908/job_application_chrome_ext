@@ -36,7 +36,7 @@ with sync_playwright() as p:
         if url.endswith('popup.html'):
             html=(root/'popup.html').read_text(encoding='utf8').replace('<script src="jobs.js">','<iframe src="/jobs?gh_jid=123"></iframe><iframe src="/embed/job_app?for=example&token=123"></iframe><script src="jobs.js">')
             return r.fulfill(content_type='text/html',body=html)
-        if url.split('/')[-1] in ['popup.js','jobs.js','ui.css']:
+        if url.split('/')[-1] in ['popup.js','jobs.js','ui.css','adaptive.js','discover.js']:
             return r.fulfill(path=root/url.split('/')[-1])
         r.abort()
     page.route('**/*',route)

@@ -3,6 +3,8 @@
 <h1>Review remaining questions</h1>
 <strong id="site"></strong>
 <p>Check each suggestion. Only checked answers go to the application. Remembered answers are suggested for identical questions on this employer’s forms. Skip anything you prefer to answer yourself.</p>
+<p>To teach ApplyQueue, pick a profile value, check “Auto-fill this question across sites” and “Fill”, then choose “Fill selected”. Future matches use your current profile value.</p>
+<button id="unlink">Clear learned links</button>
 <button id="ai" disabled>Suggest with Chrome AI</button> <button id="forget">Forget saved answers</button>
 <details><summary>Get suggestions in chat</summary>
 <p>Check “Ask in chat” on individual questions. Copy the prompt, review it and paste it into your chat. Only question text, choices and the job title are included. Paste the JSON reply below to preview answers.</p>
@@ -11,4 +13,4 @@
 <button id="preview">Preview suggestions</button><p id="feedback" role="status"></p></details>
 <p id="note" role="status"></p><div id="rows"></div>
 <footer><button class="primary" id="apply" disabled>Fill selected</button> <button id="back">Return to application</button><p id="report" role="status"></p></footer>
-</main><script src="discover.js"></script><script src="review.js"></script>
+</main><script src="discover.js"></script><script src="adaptive.js"></script><script src="review.js"></script>

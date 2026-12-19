@@ -17,3 +17,4 @@ footer p{margin:5px 0}
 #done{background:#def2e8;border-color:#a8d6c1}
 .popup #queue{font-size:12px;color:#516765}
 #jobTarget{font-size:13px}
+.reviewActions label[hidden]{display:none}
