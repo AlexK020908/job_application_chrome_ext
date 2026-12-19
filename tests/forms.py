@@ -92,6 +92,43 @@ with sync_playwright() as pw:
     assert values[:8] == ["", "Yes", "", "", "25", "2030-04-01", "3.5", ""]
     assert page.locator('input[type=radio]').first.is_checked()
     assert page.input_value('textarea') == "Example"
+    page.goto("https://job-boards.greenhouse.io/example/jobs/1")
+    page.set_content("""
+      <input id=phone><input id=start-year--0 type=number><input id=end-year--0 type=number>
+      <input id=start-year--1 type=number>
+      <input id=resume type=file><input id=cover_letter type=file>
+      <div role=group aria-labelledby=heading><span id=heading>Transcript*</span>
+        <label>Attach<input hidden type=file id=custom></label></div>""")
+    choices = {"school--0":"Example University", "degree--0":"Master's Degree",
+               "discipline--0":"Computer Science", "start-month--0":"September",
+               "end-month--0":"December", "country":"United States +1",
+               "candidate-location":"Boston, Massachusetts, United States"}
+    page.evaluate("""choices=>Object.entries(choices).forEach(([id,text])=>{
+      const div=document.createElement('div')
+      div.className='select__control'
+      div.innerHTML='<span class="select__placeholder">Select...</span><input role="combobox"><div hidden role="listbox"><div role="option"></div></div>'
+      const [span,input,list]=div.children
+      input.id=id
+      list.id='list-'+id
+      input.onmouseup=()=>{input.setAttribute('aria-controls',list.id);list.hidden=false}
+      list.firstChild.textContent=text
+      list.firstChild.onclick=()=>{span.textContent=text;span.className='select__single-value';list.hidden=true;input.value=''}
+      document.body.append(div)
+    })""", choices)
+    details = dict(school=choices["school--0"], degree=choices["degree--0"],
+                   major=choices["discipline--0"], educationStart="2025-09",
+                   graduation="2029-12", phoneCountry="United States", location=choices["candidate-location"])
+    page.evaluate(fill, {"profile": details})
+    assert page.locator(".select__single-value").all_text_contents() == list(choices.values())
+    assert page.input_value("#start-year--0") == "2025"
+    assert page.input_value("#end-year--0") == "2029"
+    assert page.input_value("#start-year--1") == ""
+    assert not page.input_value("#custom")
+    doc = dict(resume, name="academic.pdf")
+    assert "Transcript sent" in page.evaluate(fill, {"transcript": doc})
+    assert page.input_value("#custom").endswith("academic.pdf")
+    assert not page.input_value("#resume") and not page.input_value("#cover_letter")
+    assert "manually" in page.evaluate(fill, {"transcript": doc})
     browser.close()
     print("All platform checks passed.")
 

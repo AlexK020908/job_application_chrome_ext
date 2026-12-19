@@ -2,7 +2,7 @@ const $=id=>document.getElementById(id)
 $('manage').onclick=()=>chrome.runtime.openOptionsPage()
 async function init(){
  const [tab]=await chrome.tabs.query({active:true,currentWindow:true})
- const {jobs=[],profile={},resume,resumes}=await chrome.storage.local.get(['jobs','profile','resume','resumes'])
+ const {jobs=[],profile={},resume,resumes,transcript}=await chrome.storage.local.get(['jobs','profile','resume','resumes','transcript'])
  const pending=jobs.filter(j=>!j.done)
  const current=pending.find(j=>j.url===tab.url)
  const next=pending.find(j=>j!==current)
@@ -35,11 +35,16 @@ async function init(){
   }catch{$('message').textContent='Open the application directly in an HTTPS tab and try again. Embedded or restricted pages may require manual entry.'}
  }
  $('fill').onclick=()=>ready?run({profile}):chrome.runtime.openOptionsPage()
+ if(transcript){
+  $('attachTranscript').hidden=false
+  $('attachTranscript').textContent='Attach transcript · '+transcript.name
+  $('attachTranscript').onclick=()=>run({transcript})
+ }
  $('attach').onclick=()=>{const selected=docs[$('choice').value];if(selected)run({resume:selected})}
 }
 init()
 
-async function applyFields({profile,resume}){
+async function applyFields({profile,resume,transcript}){
  // Chrome serializes this function. Keep the adapters inside it.
  const host=location.hostname
  const domain=d=>host===d||host.endsWith('.'+d)
@@ -65,6 +70,10 @@ async function applyFields({profile,resume}){
    job_application_location:'location',applicant_location:'location',candidate_location:'location'}
  const leverKeys={name:'full',email:'email',phone:'phone',org:'company',location:'location',current_location:'location',
   'urls[LinkedIn]':'linkedin','urls[GitHub]':'github','urls[Portfolio]':'website','urls[Other website]':'website'}
+ // The saved education describes the first school only.
+ const education={'school--0':'school','degree--0':'degree','discipline--0':'major',
+  'start-month--0':'eduStartMonth','start-year--0':'eduStartYear',
+  'end-month--0':'eduEndMonth','end-year--0':'eduEndYear'}
  function mapped(el){
   if(wd){
    const id=automation(el)
@@ -77,6 +86,9 @@ async function applyFields({profile,resume}){
    if(Object.hasOwn(workday,id))return workday[id]
   }
   if(gh){
+   if(Object.hasOwn(education,el.id))return education[el.id]
+   if(el.id==='country'&&el.getAttribute('role')==='combobox'&&document.querySelector('#phone'))return 'phoneCountry'
+   if(el.id==='candidate-location')return 'location'
    const name=el.name.match(/^job_application\[(\w+)\]$/)?.[1]||el.name
    for(const id of [el.id,name])if(Object.hasOwn(greenhouse,id))return greenhouse[id]
   }
@@ -100,14 +112,26 @@ async function applyFields({profile,resume}){
   if(wd&&el.closest('[data-automation-id="resumeUpload"],[data-automation-id="resumeSection"],[data-automation-id="resumeUploadSection"]')&&!/cover|letter/.test(label(el)))return true
   return /^(upload |attach |your )?(resume|cv|resume cv|cv resume|curriculum vitae)( file)?$/.test(label(el))
  }
- if(resume){
-  const targets=[...document.querySelectorAll('input[type=file]')].filter(el=>!el.matches(':disabled')&&isResume(el))
-  if(targets.length!==1||targets[0].files.length)return 'Choose your résumé manually. No single empty résumé field was identified.'
+ function uploadLabel(el){
+  const group=el.closest('.file-upload,[role=group],fieldset')
+  const id=group?.getAttribute('aria-labelledby')
+  return clean((id&&document.getElementById(id)?.textContent)||group?.querySelector('.upload-label,legend')?.textContent||label(el))
+ }
+ if(resume||transcript){
+  const doc=transcript||resume
+  const kind=transcript?'Transcript':'Résumé'
+  const targets=[...document.querySelectorAll('input[type=file]')].filter(el=>{
+   if(el.matches(':disabled'))return false
+   const text=uploadLabel(el)
+   if(transcript)return /^(?:(?:upload|attach|your|academic|college|university|unofficial|school|latest|most recent) )*transcripts?(?: file| pdf)?$/.test(text)&&!/resume|cover|cv\b/.test(clean(el.id+' '+el.name+' '+label(el)))
+   return !/transcript/.test(text)&&isResume(el)
+  })
+  if(targets.length!==1||targets[0].files.length)return kind+' must be attached manually. No single empty matching field was identified.'
   const transfer=new DataTransfer()
-  transfer.items.add(new File([Uint8Array.from(atob(resume.base64),c=>c.charCodeAt(0))],resume.name,{type:resume.type}))
+  transfer.items.add(new File([Uint8Array.from(atob(doc.base64),c=>c.charCodeAt(0))],doc.name,{type:doc.type}))
   targets[0].files=transfer.files
   fire(targets[0])
-  return prefix+'Résumé sent to the file field. Check that the site accepted it.'
+  return prefix+kind+' sent to the file field. Check that the site accepted it.'
  }
  function screening(key){
   const normalize=s=>clean(s).replace(/\b(u s a|u s|usa|us|united states of america)\b/g,'united states')
@@ -152,7 +176,20 @@ async function applyFields({profile,resume}){
  }
  if(profile.first&&profile.last)profile.full=profile.first+' '+profile.last
  // Only choose a single exact match in a list belonging to the current control.
- async function choose(el,value){
+ function matchesOption(text,value,k){
+  const a=clean(text),b=clean(value)
+  if(a===b)return true
+  if(k==='school'&&b.endsWith(' university')&&profile.city&&a===b+' in the city of '+clean(profile.city))return true
+  if(k==='phoneCountry')return clean(text.split('+')[0])===b
+  if(k==='location'&&profile.city&&profile.state&&profile.country){
+   const parts=text.split(',').map(clean)
+   const sameCity=parts[0]===clean(profile.city)||parts[0]===clean(profile.city)+' city'
+   return parts.length===3&&sameCity&&parts[1]===clean(profile.state)&&
+    (parts[2]===clean(profile.country)||(clean(profile.country)==='united states'&&['united states of america','usa'].includes(parts[2])))
+  }
+  return false
+ }
+ async function choose(el,value,k){
   const button=el.tagName==='BUTTON'
   if(button){
    if(el.type==='submit'||!['','select','select one','choose one'].includes(clean(el.innerText)))return false
@@ -161,16 +198,22 @@ async function applyFields({profile,resume}){
    const box=el.closest('[class*="control"],[class*="Control"]')
    if(!box||box.querySelector('[class*="singleValue"],[class*="single-value"],[class*="multiValue"]')||
       !box.querySelector('[class*="placeholder"],[class*="Placeholder"]'))return false
+   el.scrollIntoView({block:'center'})
+   el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0}))
    el.focus()
+   el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}))
+   await wait(150)
    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
    el.dispatchEvent(new Event('input',{bubbles:true}))
   }
-  for(let i=0;i<12;i++){
+  for(let i=0;i<35;i++){
    await wait(100)
    const id=el.getAttribute('aria-controls')||el.getAttribute('aria-owns')
    const list=id?document.getElementById(id):el.parentElement?.querySelector('[role=listbox]')
    if(!list)continue
-   const options=[...list.querySelectorAll('[role=option]')].filter(o=>visible(o)&&clean(o.textContent)===clean(value))
+   const matches=[...list.querySelectorAll('[role=option]')].filter(o=>visible(o)&&matchesOption(o.innerText,value,k))
+   const exact=matches.filter(o=>clean(o.innerText)===clean(value))
+   const options=exact.length?exact:matches
    if(options.length===1){
     options[0].click()
     await wait(100)
@@ -186,6 +229,11 @@ async function applyFields({profile,resume}){
    el.blur()
   }
   return false
+ }
+ for(const [date,key] of [[profile.educationStart,'eduStart'],[profile.graduation,'eduEnd']]){
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(date))continue
+  profile[key+'Year']=date.slice(0,4)
+  profile[key+'Month']=new Date(date+'-01T12:00:00Z').toLocaleString('en-US',{month:'long',timeZone:'UTC'})
  }
  if(profile.graduation)profile.graduationYear=profile.graduation.slice(0,4)
  let count=0
@@ -210,21 +258,25 @@ async function applyFields({profile,resume}){
   }
   if(el.value.trim()||(!button&&!['text','tel','email','url','select-one','number','date','month','textarea'].includes(el.type)))continue
   if(wd&&/^(workExperience|education)/.test(automation(el))&&!mapped(el))continue
+  if(gh&&/^(school|degree|discipline|start-month|start-year|end-month|end-year)--[1-9]\d*$/.test(el.id))continue
   let k=screening(key)||mapped(el)
   if(!k&&(gh||lever)&&['current location','location city'].includes(key))k='location'
   if(!k&&!button)k=Object.keys(rules).find(k=>rules[k].test(key))
   if(!k)continue
   if(el.type==='textarea'&&k!=='experience')continue
-  if(el.type==='number'&&!['gpa','undergradGpa','graduationYear','salary'].includes(k))continue
+  if(el.type==='number'&&!['gpa','undergradGpa','graduationYear','eduStartYear','eduEndYear','salary'].includes(k))continue
   if(el.type==='date'&&k!=='start')continue
   if(el.type==='month'&&k!=='graduation')continue
   if(gh&&k==='country'&&el.closest('[class*="phone"],[class*="Phone"]'))continue
   let value=profile[k]||(k==='location'?profile.city:'')
-  if(!value)continue
+  if(!value){
+   if(gh&&(Object.hasOwn(education,el.id)||['phoneCountry','location'].includes(k)))review.add(key)
+   continue
+  }
   if(button||el.matches('input[role=combobox],input[list]')){
    if((wd&&button&&['country','state'].includes(k))||
-      (gh&&!button&&['location','school','degree','major','relocate','authorized','sponsor'].includes(k))){
-    if(await choose(el,value)){count++;review.delete(key)}
+      (gh&&!button&&['phoneCountry','eduStartMonth','eduEndMonth','location','school','degree','major','relocate','authorized','sponsor'].includes(k))){
+    if(await choose(el,value,k)){count++;review.delete(key)}
     else review.add(key||k)
    }else review.add(key||k)
    continue

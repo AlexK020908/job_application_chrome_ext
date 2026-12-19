@@ -1,9 +1,9 @@
 const $=id=>document.getElementById(id)
-const fields={first:'First name',last:'Last name',email:'Email',phone:'Phone',address1:'Address line 1',address2:'Address line 2',city:'City',location:'Full location (city, region, country)',state:'State or province',zip:'Postal code',country:'Country',linkedin:'LinkedIn URL',github:'GitHub URL',website:'Portfolio URL',company:'Current company',title:'Current job title',school:'School or university',degree:'Degree',major:'Field of study'}
+const fields={first:'First name',last:'Last name',email:'Email',phone:'Phone',phoneCountry:'Phone country (full name)',address1:'Address line 1',address2:'Address line 2',city:'City',location:'Full location (city, region, country)',state:'State or province',zip:'Postal code',country:'Country',linkedin:'LinkedIn URL',github:'GitHub URL',website:'Portfolio URL',company:'Current company',title:'Current job title',school:'School or university',degree:'Degree',major:'Field of study'}
 
 const groups=[
  ['Contact and education',fields],
- ['Academic details',{graduation:'Expected graduation',gpa:'Current GPA',undergradGpa:'Undergraduate GPA'}],
+ ['Academic details',{educationStart:'School start date',graduation:'Expected graduation',gpa:'Current GPA',undergradGpa:'Undergraduate GPA'}],
  ['Previous work experience',{experience:'Previous experience summary'}],
  ['Application preferences',{workCountry:'Job country for authorization answers',authType:'Work authorization type',authorized:'Authorized to work?',sponsor:'Require visa sponsorship now or later?',relocate:'Willing to relocate?',salary:'Expected hourly rate (USD)',start:'Earliest start date'}]
 ]
@@ -49,7 +49,10 @@ async function readDoc(file){
  return {name:file.name,type:file.type,base64:btoa(binary)}
 }
 async function init(){
- const {profile={},resume,resumes}=await chrome.storage.local.get(['profile','resume','resumes'])
+ const {profile={},resume,resumes,transcript}=await chrome.storage.local.get(['profile','resume','resumes','transcript'])
+ $('transcriptName').textContent=transcript?.name||'No transcript saved'
+ $('transcript').onchange=()=>{$('clearTranscript').checked=false}
+ $('clearTranscript').onchange=()=>{if($('clearTranscript').checked)$('transcript').value=''}
  addDocs(resumes??(resume?[resume]:[]))
  $('saved').textContent=''
  const controls={}
@@ -65,7 +68,7 @@ async function init(){
    if(binary){
     input.add(new Option('Answer manually',''))
     for(const value of ['Yes','No'])input.add(new Option(value,value))
-   }else if(key!=='experience')input.type=({email:'email',graduation:'month',start:'date'})[key]||'text'
+   }else if(key!=='experience')input.type=({email:'email',educationStart:'month',graduation:'month',start:'date'})[key]||'text'
    input.name=key
    input.value=profile[key]||''
    controls[key]=input
@@ -113,7 +116,16 @@ async function init(){
   }
   const profile=Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,v.trim()]))
   try{
-   await chrome.storage.local.set({profile,resumes:docs,resume:null})
+   const data={profile,resumes:docs,resume:null}
+   const file=$('transcript').files[0]
+   if(file)data.transcript=await readDoc(file)
+   else if($('clearTranscript').checked)data.transcript=null
+   await chrome.storage.local.set(data)
+   if('transcript' in data){
+    $('transcriptName').textContent=data.transcript?.name||'No transcript saved'
+    $('transcript').value=''
+    $('clearTranscript').checked=false
+   }
    $('saved').textContent='Profile saved · '+docs.length+' résumés'
    $('notice').textContent=''
   }catch(err){$('saved').textContent=err.message}
