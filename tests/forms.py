@@ -72,6 +72,26 @@ with sync_playwright() as pw:
       <input type=file name=resume id=file aria-label=Attach>
     """, {"[name=name]":"Sam Test","[name=org]":"Example","#li":profile["linkedin"],
           "#git":profile["github"],"[name=current_location]":profile["location"]})
+    page.set_content("""
+      <label>Are you currently authorized to work in the U.S.?<input></label>
+      <label>Will you now or in the future require visa sponsorship to work in the United States?
+        <select><option value="">Choose</option><option>Yes</option></select></label>
+      <label>Will you require sponsorship to work in Canada?<input></label>
+      <label>Expected annual salary<input></label>
+      <label>Desired hourly rate<input type=number></label>
+      <label>Earliest start date<input type=date></label>
+      <label>Undergraduate GPA<input></label><label>GPA<input></label>
+      <fieldset><legend>Are you willing to relocate?</legend>
+        <label><input type=radio name=rel>Yes</label><label><input type=radio name=rel>No</label>
+      </fieldset>
+      <label>Previous work experience<textarea></textarea></label>""")
+    answers = dict(workCountry="United States", sponsor="Yes", salary="25",
+                   start="2030-04-01", undergradGpa="3.5", relocate="Yes", experience="Example")
+    page.evaluate(fill, {"profile": answers})
+    values = page.locator('input,select').evaluate_all('els=>els.map(e=>e.value)')
+    assert values[:8] == ["", "Yes", "", "", "25", "2030-04-01", "3.5", ""]
+    assert page.locator('input[type=radio]').first.is_checked()
+    assert page.input_value('textarea') == "Example"
     browser.close()
     print("All platform checks passed.")
 

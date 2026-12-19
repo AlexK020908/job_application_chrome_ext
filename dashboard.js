@@ -1,38 +1,123 @@
 const $=id=>document.getElementById(id)
 const fields={first:'First name',last:'Last name',email:'Email',phone:'Phone',address1:'Address line 1',address2:'Address line 2',city:'City',location:'Full location (city, region, country)',state:'State or province',zip:'Postal code',country:'Country',linkedin:'LinkedIn URL',github:'GitHub URL',website:'Portfolio URL',company:'Current company',title:'Current job title',school:'School or university',degree:'Degree',major:'Field of study'}
-async function init(){
- const {profile={},resume}=await chrome.storage.local.get(['profile','resume'])
- for(const [key,label] of Object.entries(fields)){
-  const wrap=document.createElement('label'), input=document.createElement('input')
-  wrap.textContent=label
-  input.name=key
-  input.type=key==='email'?'email':'text'
-  input.value=profile[key]||''
-  wrap.append(input)
-  $('fields').append(wrap)
+
+const groups=[
+ ['Contact and education',fields],
+ ['Academic details',{graduation:'Expected graduation',gpa:'Current GPA',undergradGpa:'Undergraduate GPA'}],
+ ['Previous work experience',{experience:'Previous experience summary'}],
+ ['Application preferences',{workCountry:'Job country for authorization answers',authType:'Work authorization type',authorized:'Authorized to work?',sponsor:'Require visa sponsorship now or later?',relocate:'Willing to relocate?',salary:'Expected hourly rate (USD)',start:'Earliest start date'}]
+]
+function renderLibrary(){
+ $('library').replaceChildren()
+ for(const doc of docs){
+  const row=document.createElement('div'),label=document.createElement('label')
+  const input=document.createElement('input'),remove=document.createElement('button')
+  row.className='row'
+  label.textContent=doc.name+' · '+Math.ceil(doc.base64.length*.75/1024)+' KB'
+  input.value=doc.label
+  input.required=true
+  input.oninput=()=>doc.label=input.value.trim()
+  label.append(input)
+  remove.type='button'
+  remove.textContent='Remove'
+  remove.onclick=()=>{docs=docs.filter(d=>d!==doc);renderLibrary();dirty()}
+  row.append(label,remove)
+  $('library').append(row)
  }
- $('resume').textContent=resume?.name||'Optional · PDF, DOC or DOCX up to 5 MB'
+}
+let docs=[]
+function dirty(){$('saved').textContent='Unsaved changes'}
+function addDocs(items){
+ let added=0
+ for(const doc of items){
+  if(docs.some(d=>d.base64===doc.base64))continue
+  const name=doc.label||doc.name
+  let label=name,n=2
+  while(docs.some(d=>d.label===label))label=name+' ('+(n++)+')'
+  docs.push({...doc,label})
+  added++
+ }
+ renderLibrary()
+ dirty()
+ return added
+}
+async function readDoc(file){
+ if(!file.size||file.size>5000000||!/\.(pdf|docx?)$/i.test(file.name))throw Error('Use PDF or Word files up to 5 MB each.')
+ const bytes=new Uint8Array(await file.arrayBuffer())
+ let binary=''
+ for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+ return {name:file.name,type:file.type,base64:btoa(binary)}
+}
+async function init(){
+ const {profile={},resume,resumes}=await chrome.storage.local.get(['profile','resume','resumes'])
+ addDocs(resumes??(resume?[resume]:[]))
+ $('saved').textContent=''
+ const controls={}
+ for(const [heading,items] of groups){
+  const h=document.createElement('h3'),grid=document.createElement('div')
+  h.textContent=heading
+  grid.className='grid'
+  $('fields').append(h,grid)
+  for(const [key,label] of Object.entries(items)){
+   const wrap=document.createElement('label')
+   const binary=['authorized','sponsor','relocate'].includes(key)
+   const input=document.createElement(binary?'select':key==='experience'?'textarea':'input')
+   if(binary){
+    input.add(new Option('Answer manually',''))
+    for(const value of ['Yes','No'])input.add(new Option(value,value))
+   }else if(key!=='experience')input.type=({email:'email',graduation:'month',start:'date'})[key]||'text'
+   input.name=key
+   input.value=profile[key]||''
+   controls[key]=input
+   wrap.textContent=label
+   wrap.append(input)
+   grid.append(wrap)
+  }
+ }
+ const note=document.createElement('p')
+ note.textContent='Authorization and sponsorship apply only to questions that explicitly name the saved job country. Check the country and answers before each application.'
+ $('fields').append(note)
+ $('profile').oninput=dirty
+ const save=$('profile').querySelector('.primary')
+ $('file').onchange=async e=>{
+  save.disabled=true
+  try{
+   const count=addDocs(await Promise.all([...e.target.files].map(readDoc)))
+   $('saved').textContent=count+' new résumés · Save to keep changes'
+  }catch(err){$('saved').textContent=err.message}
+  finally{e.target.value='';save.disabled=false}
+ }
+ $('bundle').onchange=async e=>{
+  if(!e.target.files.length)return
+  save.disabled=true
+  try{
+   const data=JSON.parse(await e.target.files[0].text())
+   if(data.format!=='ApplyQueue-1'||!data.profile||!Array.isArray(data.resumes))throw Error()
+   const files=data.resumes.map(d=>{
+    if(typeof d.name!=='string'||typeof d.label!=='string'||!/\.(pdf|docx?)$/i.test(d.name)||!d.base64||atob(d.base64).length>5000000)throw Error()
+    return {name:d.name,label:d.label,type:d.name.endsWith('.pdf')?'application/pdf':'',base64:d.base64}
+   })
+   for(const [key,input] of Object.entries(controls)){
+    if(!input.value&&typeof data.profile[key]==='string')input.value=data.profile[key]
+   }
+   const n=addDocs(files)
+   $('notice').textContent='Imported empty fields and '+n+' new résumés. Review and save below.'
+  }catch{$('notice').textContent='Could not read this ApplyQueue bundle.'}
+  finally{e.target.value='';save.disabled=false}
+ }
  $('profile').onsubmit=async e=>{
   e.preventDefault()
-  const data={profile:Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,v.trim()]))}
-  const file=$('file').files[0]
+  if(docs.some(d=>!d.label)||new Set(docs.map(d=>d.label.toLowerCase())).size!==docs.length){
+   $('saved').textContent='Give each résumé a unique label.'
+   return
+  }
+  const profile=Object.fromEntries([...new FormData(e.target)].map(([k,v])=>[k,v.trim()]))
   try{
-   if($('remove').checked)data.resume=null
-   else if(file){
-    if(file.size>5000000||!file.size||!/[.](pdf|docx?)$/i.test(file.name))throw Error('Choose a PDF or Word file up to 5 MB.')
-    const bytes=new Uint8Array(await file.arrayBuffer())
-    let binary=''
-    for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
-    data.resume={name:file.name,type:file.type,base64:btoa(binary)}
-   }
-   await chrome.storage.local.set(data)
-   if('resume' in data)$('resume').textContent=data.resume?.name||'No résumé saved'
-   $('remove').checked=false
-   $('file').value=''
-   $('saved').textContent='Profile saved'
+   await chrome.storage.local.set({profile,resumes:docs,resume:null})
+   $('saved').textContent='Profile saved · '+docs.length+' résumés'
+   $('notice').textContent=''
   }catch(err){$('saved').textContent=err.message}
  }
- $('profile').oninput=()=>$('saved').textContent='Unsaved changes'
 }
 async function render(){
  const {jobs=[]}=await chrome.storage.local.get('jobs')

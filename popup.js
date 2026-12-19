@@ -2,7 +2,7 @@ const $=id=>document.getElementById(id)
 $('manage').onclick=()=>chrome.runtime.openOptionsPage()
 async function init(){
  const [tab]=await chrome.tabs.query({active:true,currentWindow:true})
- const {jobs=[],profile={},resume}=await chrome.storage.local.get(['jobs','profile','resume'])
+ const {jobs=[],profile={},resume,resumes}=await chrome.storage.local.get(['jobs','profile','resume','resumes'])
  const pending=jobs.filter(j=>!j.done)
  const current=pending.find(j=>j.url===tab.url)
  const next=pending.find(j=>j!==current)
@@ -19,8 +19,14 @@ async function init(){
  $('title').textContent=ready?'Ready to fill':'Set up your profile'
  $('summary').textContent=ready?'Use on trusted job forms only. Check all answers before submitting.':'Save your information once to reuse it across applications.'
  if(!ready)$('fill').textContent='Set up profile'
- $('attach').hidden=!resume
- if(resume)$('attach').textContent='Attach '+resume.name
+ const docs=resumes??(resume?[resume]:[])
+ $('picker').hidden=!docs.length
+ $('choice').add(new Option('Choose a résumé…',''))
+ docs.forEach((d,i)=>$('choice').add(new Option(d.label||d.name,String(i))))
+ $('choice').onchange=()=>{
+  $('attach').disabled=$('choice').value===''
+  $('message').textContent=''
+ }
  async function run(data){
   try{
    if(!tab.url?.startsWith('https://'))throw Error()
@@ -29,7 +35,7 @@ async function init(){
   }catch{$('message').textContent='Open the application directly in an HTTPS tab and try again. Embedded or restricted pages may require manual entry.'}
  }
  $('fill').onclick=()=>ready?run({profile}):chrome.runtime.openOptionsPage()
- $('attach').onclick=()=>run({resume})
+ $('attach').onclick=()=>{const selected=docs[$('choice').value];if(selected)run({resume:selected})}
 }
 init()
 
@@ -103,7 +109,31 @@ async function applyFields({profile,resume}){
   fire(targets[0])
   return prefix+'Résumé sent to the file field. Check that the site accepted it.'
  }
+ function screening(key){
+  const normalize=s=>clean(s).replace(/\b(u s a|u s|usa|us|united states of america)\b/g,'united states')
+  const question=normalize(key)
+  const country=normalize(profile.workCountry)
+  if(country){
+   const suffix=' in the '+country
+   const q=question.replace(' in '+country,suffix)
+   if(q.endsWith(suffix)){
+    const prompt=q.slice(0,-suffix.length)
+    if(/^are you (currently )?(legally )?authorized to work$/.test(prompt))return 'authorized'
+    if(/^(do|will) you (now or in the future )?(require|need) (employment |visa |employment visa |immigration )?sponsorship( now or in the future)?( to work)?$/.test(prompt))return 'sponsor'
+    if(/^(what is your )?(current )?work authorization type$/.test(prompt))return 'authType'
+   }
+  }
+ }
  const rules={
+ graduation:/^(expected |anticipated )?(graduation date|date of graduation|graduation month year)$/,
+ graduationYear:/^(expected |anticipated )?(graduation year|year of graduation)$/,
+ undergradGpa:/^(undergraduate|undergrad|bachelor s) gpa$/,
+ gpa:/^(current |cumulative )?gpa$/,
+ experience:/^(previous work experience|prior work experience|work experience summary|professional experience summary)$/,
+ relocate:/^(are you (willing|open) to relocate|willing to relocate|willingness to relocate)$/,
+ salary:/^(expected |desired |minimum )?hourly (rate|pay|wage|compensation)( usd)?$/,
+ start:/^(earliest (possible )?start date|available start date|date available to start|when can you start)$/,
+
  first:/^(legal )?(first name|firstname|given name)$/,
  last:/^(legal )?(last name|lastname|family name|surname)$/,
  full:/^(name|full name|legal name|full legal name|your name|candidate name)$/,
@@ -157,6 +187,7 @@ async function applyFields({profile,resume}){
   }
   return false
  }
+ if(profile.graduation)profile.graduationYear=profile.graduation.slice(0,4)
  let count=0
  const review=new Set()
  for(const el of document.querySelectorAll('input,select,textarea,button[data-automation-id]')){
@@ -164,29 +195,47 @@ async function applyFields({profile,resume}){
   const key=label(el).replace(/^(job application |applicant |candidate )/,'')
   if(el.required&&!el.validity.valid)review.add(key||'unlabelled field')
   const button=el.tagName==='BUTTON'
-  if(el.value.trim()||(!button&&!['text','tel','email','url','select-one'].includes(el.type)))continue
+  if(el.type==='radio'&&el.name){
+   const group=el.closest('fieldset,[role=radiogroup]')
+   if(!group)continue
+   const question=clean(group.querySelector('legend')?.innerText||group.getAttribute('aria-label'))
+   const k=screening(question)||(rules.relocate.test(question)?'relocate':'')
+   const peers=[...group.querySelectorAll('input[type=radio]')].filter(r=>r.name===el.name)
+   if(!['authorized','sponsor','relocate'].includes(k)||!profile[k]||peers.some(r=>r.checked))continue
+   if(clean(profile[k])===key&&peers.filter(r=>label(r)===key).length===1){
+    el.click()
+    if(el.checked)count++
+   }
+   continue
+  }
+  if(el.value.trim()||(!button&&!['text','tel','email','url','select-one','number','date','month','textarea'].includes(el.type)))continue
   if(wd&&/^(workExperience|education)/.test(automation(el))&&!mapped(el))continue
-  let k=mapped(el)
+  let k=screening(key)||mapped(el)
   if(!k&&(gh||lever)&&['current location','location city'].includes(key))k='location'
   if(!k&&!button)k=Object.keys(rules).find(k=>rules[k].test(key))
   if(!k)continue
+  if(el.type==='textarea'&&k!=='experience')continue
+  if(el.type==='number'&&!['gpa','undergradGpa','graduationYear','salary'].includes(k))continue
+  if(el.type==='date'&&k!=='start')continue
+  if(el.type==='month'&&k!=='graduation')continue
   if(gh&&k==='country'&&el.closest('[class*="phone"],[class*="Phone"]'))continue
   let value=profile[k]||(k==='location'?profile.city:'')
   if(!value)continue
   if(button||el.matches('input[role=combobox],input[list]')){
    if((wd&&button&&['country','state'].includes(k))||
-      (gh&&!button&&['location','school','degree','major'].includes(k))){
+      (gh&&!button&&['location','school','degree','major','relocate','authorized','sponsor'].includes(k))){
     if(await choose(el,value)){count++;review.delete(key)}
     else review.add(key||k)
    }else review.add(key||k)
    continue
   }
   if(el.type==='select-one'){
-   const match=[...el.options].filter(o=>!o.disabled&&o.value&&[o.text,o.value].some(v=>clean(v)===clean(value)))
+   const binary=['authorized','sponsor','relocate'].includes(k)
+   const match=[...el.options].filter(o=>!o.disabled&&o.value&&(binary?[o.text]:[o.text,o.value]).some(v=>clean(v)===clean(value)))
    if(match.length!==1)continue
    value=match[0].value
   }else if(el.maxLength>=0&&value.length>el.maxLength)continue
-  const proto=el.type==='select-one'?HTMLSelectElement.prototype:HTMLInputElement.prototype
+  const proto=el.type==='textarea'?HTMLTextAreaElement.prototype:el.type==='select-one'?HTMLSelectElement.prototype:HTMLInputElement.prototype
   const setter=Object.getOwnPropertyDescriptor(proto,'value').set
   setter.call(el,value)
   if(!el.validity.valid){setter.call(el,'');continue}
