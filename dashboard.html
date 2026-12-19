@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>ApplyQueue · Dashboard</title><link rel="stylesheet" href="ui.css">
+<body><main>
+<header><b>↗</b> ApplyQueue <small>Saved on this device</small></header>
+<h1>Application desk</h1>
+<p>Save your details, then pin ApplyQueue in Chrome’s Extensions menu. On a trusted application page, click the extension and choose “Fill this page”. Review everything before submitting.</p>
+<section><form id="profile"><h2>Your profile</h2>
+<p>Leave anything you want to enter manually blank. Changes take effect when you save.</p>
+<div class="grid" id="fields"></div>
+<h3>Résumé</h3><p id="resume"></p>
+<input type="file" id="file" accept=".pdf,.doc,.docx">
+<label><input type="checkbox" id="remove"> Remove saved résumé</label>
+<p>Profile data and files are stored in this browser profile without additional encryption. Sites can read fields and attachments as soon as you fill them.</p>
+<button class="primary">Save profile</button> <span role="status" id="saved"></span></form></section>
+<section><h2>Job queue</h2>
+<p>Paste one HTTPS application link per line. Exact duplicates are skipped. Open each job and mark it applied after you submit it.</p>
+<textarea id="links" placeholder="https://…" aria-label="Job links"></textarea>
+<button class="primary" id="add">Add links</button> <span id="result" role="status"></span>
+<div id="list"></div></section>
+</main><script src="dashboard.js"></script>
