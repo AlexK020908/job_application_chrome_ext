@@ -222,6 +222,58 @@ with sync_playwright() as pw:
         "First College", "Masters", "Second College", "Bachelors"]
     assert page.input_value('#start-year--0') == "2025"
     assert page.input_value('#start-year--1') == "2021"
+    page.goto("https://jobs.ashbyhq.com/example/intern")
+    page.set_content('''
+      <div data-field-path="_systemfield_education_history">
+        <button id="add" type="button">+ Add Education</button>
+      </div>
+      <script>
+      const add=document.getElementById('add')
+      let id=0
+      function combo(box, format){
+        const input=document.createElement('input')
+        input.setAttribute('role','combobox')
+        box.append(input)
+        input.oninput=()=>{
+          const list=document.createElement('div')
+          list.id='results'+id++
+          input.setAttribute('aria-controls',list.id)
+          input.setAttribute('aria-expanded','true')
+          const opt=document.createElement('div')
+          opt.setAttribute('role','option')
+          const title=format(input.value)
+          opt.innerText=title
+          opt.onclick=()=>{
+            input.value=title.split(String.fromCharCode(10))[0]
+            input.setAttribute('aria-expanded','false')
+            list.remove()
+          }
+          list.append(opt)
+          document.body.append(list)
+        }
+      }
+      add.onclick=()=>{
+        const box=document.createElement('div')
+        box.className='ashby-application-form-input-education-entry'
+        combo(box,v=>v+String.fromCharCode(10)+'Country')
+        box.insertAdjacentHTML('beforeend','<input id="row'+id+'-degree">')
+        add.before(box)
+      }
+      add.click()
+      for(const label of ['Location','Field of Study in Undergraduate degree','Field of Study in Postgraduate degree','Year of Graduation']){
+        const box=document.createElement('fieldset')
+        box.innerHTML='<legend>'+label+'</legend>'
+        combo(box,v=>label.startsWith('Field')?'STEM (Engineering, Computer Science)':v)
+        document.body.append(box)
+      }
+      </script>''')
+    page.locator('input[id$="-degree"]').fill("Masters")
+    sample=dict(schools, location='Example City', major='Computer Science', major2='Computer Science', graduation='2028-06')
+    for _ in range(2):
+        page.evaluate(fill, {'profile':sample})
+        assert page.locator('input').evaluate_all('els=>els.map(e=>e.value)') == [
+            'First College','Masters','Second College','Bachelors','Example City',
+            'STEM (Engineering, Computer Science)','STEM (Engineering, Computer Science)','2028']
     browser.close()
     print("All platform checks passed.")
 

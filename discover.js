@@ -48,7 +48,7 @@ async function discover(request){
  if(location.href!==request.url)return 'Page changed'
  const hits=found.filter(f=>f.key===request.key)
  if(hits.length!==1)return 'Already answered or changed'
- const {el,kind,options,peers}=hits[0],value=request.value.trim()
+ const {el,kind,options,peers,q}=hits[0],value=request.value.trim()
  if(!value||options.length&&!options.includes(value))return 'Check answer'
  if(peers.length){
   const target=peers[options.indexOf(value)]
@@ -68,13 +68,25 @@ async function discover(request){
  if(!el.value||!el.validity.valid&&!decimal){set('');return 'Check format'}
  el.dispatchEvent(new Event('input',{bubbles:true}))
  if(kind==='search'){
-  for(let i=0;i<24;i++){
+  for(let i=0;i<40;i++){
    await new Promise(r=>setTimeout(r,100))
    const list=document.getElementById(el.getAttribute('aria-controls')||el.getAttribute('aria-owns')||'')||el.parentElement.querySelector('[role=listbox]')
    if(!list)continue
-   const matches=[...list.querySelectorAll('[role=option]')].filter(n=>shown(n)&&!n.matches('[aria-disabled=true]')&&title(n).toLowerCase()===value.toLowerCase())
+   const choices=[...list.querySelectorAll('[role=option]')].filter(n=>shown(n)&&!n.matches('[aria-disabled=true]'))
+   const name=n=>norm(n.innerText.split('\n')[0]).toLowerCase()
+   let matches=choices.filter(n=>name(n)===value.toLowerCase())
+   if(!matches.length&&/field of study|discipline|major/i.test(q)&&value.length>=4){
+    matches=choices.filter(n=>/^stem\b/.test(name(n))&&name(n).includes(value.toLowerCase()))
+   }
    if(matches.length===1){
+    const expected=name(matches[0])
     matches[0].click()
+    await new Promise(r=>setTimeout(r,200))
+    if(el.matches('.ashby-application-form-input-autocomplete')){
+     el.blur()
+     await new Promise(r=>setTimeout(r,100))
+     return el.value.toLowerCase()===expected?'Filled':'Check on page'
+    }
     return 'Verify selection'
    }
   }

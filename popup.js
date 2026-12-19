@@ -32,11 +32,14 @@ async function init(){
   $('message').textContent=''
  }
  async function run(data){
+  $('message').textContent=data.profile?'Filling fields and checking dropdowns…':'Checking file field…'
+  $('fill').disabled=true
   try{
    if(!tab.url?.startsWith('https://'))throw Error()
    const [{result}]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:applyFields,args:[data]})
    $('message').textContent=result
   }catch{$('message').textContent='Open the application directly in an HTTPS tab and try again. Embedded or restricted pages may require manual entry.'}
+  finally{$('fill').disabled=false}
  }
  $('fill').onclick=()=>{
   if(!ready)return chrome.runtime.openOptionsPage()
@@ -273,6 +276,98 @@ async function applyFields({profile,resume,transcript}){
  if(profile.graduation)profile.graduationYear=profile.graduation.slice(0,4)
  let count=0
  const review=new Set()
+ const ashby=domain('ashbyhq.com')
+ const ashbyRow='.ashby-application-form-input-education-entry'
+ function schoolName(s){
+  return clean(s).replace(/^the /,'').replace(/ in the city of new york$/,'')
+ }
+ function ashMatch(text,value,type){
+  const a=clean(text),b=clean(value)
+  if(type==='school')return schoolName(text)===schoolName(value)
+  if(a===b)return true
+  if(type==='major')return b.length>=4&&(' '+a+' ').includes(' '+b+' ')&&/^(stem|science technology|engineering) /.test(a)
+  if(type==='location')return a.replace(/^new york city /,'new york ')===b.replace(/^new york city /,'new york ')
+  return false
+ }
+ async function ashSearch(input,value,type){
+  if(!value||!visible(input)||input.value.trim())return false
+  const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set
+  input.focus()
+  setter.call(input,value)
+  input.dispatchEvent(new Event('input',{bubbles:true}))
+  for(let i=0;i<40;i++){
+   await wait(100)
+   const list=document.getElementById(input.getAttribute('aria-controls')||'')
+   if(!list)continue
+   const options=[...list.querySelectorAll('[role=option]')].filter(o=>visible(o)&&!o.matches('[aria-disabled=true]'))
+   const name=o=>o.innerText.split('\n')[0].trim()
+   const exact=options.filter(o=>clean(name(o))===clean(value))
+   const matches=exact.length?exact:options.filter(o=>ashMatch(name(o),value,type))
+   if(matches.length!==1)continue
+   const selected=name(matches[0])
+   matches[0].click()
+   await wait(160)
+   input.blur()
+   await wait(80)
+   return input.getAttribute('aria-expanded')!=='true'&&clean(input.value)===clean(selected)
+  }
+  if(input.value===value){
+   setter.call(input,'')
+   input.dispatchEvent(new Event('input',{bubbles:true}))
+  }
+  input.blur()
+  return false
+ }
+ if(ashby){
+  const educationBox=document.querySelector('[data-field-path="_systemfield_education_history"]')
+  if(educationBox){
+   const entries=()=>[...educationBox.querySelectorAll(ashbyRow)].filter(visible)
+   const school=row=>row.querySelector('input[role=combobox]')
+   const degree=row=>row.querySelector('input[id$="-degree"]')
+   const records=[profile,{school:profile.school2,degree:profile.degree2}]
+   for(const record of records){
+    if(!record.school)continue
+    let row=entries().find(r=>schoolName(school(r)?.value)===schoolName(record.school))
+    if(!row){
+     row=entries().find(r=>school(r)&&!school(r).value&&(!degree(r)?.value||clean(degree(r).value)===clean(record.degree)))
+     if(!row){
+      const add=[...educationBox.querySelectorAll('button')].find(b=>visible(b)&&clean(b.innerText)==='add education')
+      const size=entries().length
+      if(!add||entries().some(r=>!school(r)?.value)){review.add('education');break}
+      add.click()
+      for(let i=0;i<25&&entries().length===size;i++)await wait(80)
+      row=entries().find(r=>school(r)&&!school(r).value&&!degree(r)?.value)
+     }
+     if(!row||!await ashSearch(school(row),record.school,'school')){review.add('school');break}
+     count++
+    }
+    const field=degree(row)
+    if(field&&visible(field)&&!field.value&&record.degree){
+     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,record.degree)
+     fire(field)
+     if(field.value===record.degree)count++
+    }
+   }
+  }
+  for(const input of document.querySelectorAll('input[role=combobox]')){
+   if(!visible(input)||input.value||input.closest(ashbyRow))continue
+   const group=input.closest('fieldset,.ashby-application-form-field-entry')
+   const prompt=clean(group?.querySelector('legend,.ashby-application-form-question-title')?.innerText||label(input))
+   let value,type
+   if(group?.dataset.fieldPath==='_systemfield_location'||/^(current )?location$/.test(prompt)){
+    type='location'
+    value=profile.location||(profile.city&&[profile.city,profile.state,profile.country].filter(Boolean).join(', '))
+   }else if(/field of study|academic discipline|^major$/.test(prompt)){
+    type='major'
+    value=/undergraduate|bachelor/.test(prompt)?profile.major2:profile.major
+   }else if(rules.graduationYear.test(prompt)){
+    type='year'
+    value=profile.graduationYear
+   }else continue
+   if(await ashSearch(input,value,type))count++
+   else review.add(prompt)
+  }
+ }
  const section=gh&&document.querySelector('.education--container input[id^="school--"][role=combobox]')?.closest('.education--container')
  const rowData=new Map()
  if(section){
@@ -346,6 +441,7 @@ async function applyFields({profile,resume,transcript}){
  }
  let sourceMatched=false,recentMatched=false
  for(const el of document.querySelectorAll('input,select,textarea,button[data-automation-id]')){
+  if(ashby&&el.closest(ashbyRow))continue
   if(!visible(el)||el.closest('form:has(input[type=password])'))continue
   const key=label(el).replace(/^(job application |applicant |candidate )/,'')
   if(el.closest('.demographic--container')){
