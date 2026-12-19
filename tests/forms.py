@@ -182,6 +182,46 @@ with sync_playwright() as pw:
     page.evaluate(fill, {"profile": {"diGender": "I don't wish to answer"}})
     assert page.inner_text("span") == "Prefer not to say"
     assert not page.input_value("#outside")
+    page.set_content("""
+      <button type=button class=add-another-button onclick="window.wrong=true">Add another</button>
+      <div class=education--container>
+       <button type=button class=add-another-button id=add>Add another</button>
+      </div>
+      <script>
+      let rows=0
+      const add=document.getElementById('add')
+      add.onclick=()=>{
+        const row=document.createElement('div')
+        row.className='education--form'
+        const index=rows++
+        row.innerHTML='<input type=number id=start-year--'+index+'>'
+        for(const key of ['school','degree']){
+          const control=document.createElement('div')
+          control.className='select__control'
+          control.innerHTML='<span class=select__placeholder>Select</span><input role=combobox><div hidden role=listbox><div role=option></div></div>'
+          const [span,input,list]=control.children
+          input.id=key+'--'+index
+          list.id='list-'+input.id
+          input.setAttribute('aria-controls',list.id)
+          input.oninput=()=>{list.hidden=false;list.firstChild.textContent=input.value}
+          list.firstChild.onclick=()=>{
+            span.textContent=input.value;span.className='select__single-value';input.value='';list.hidden=true
+          }
+          row.append(control)
+        }
+        add.before(row)
+      }
+      add.click()
+      </script>""")
+    schools = dict(school="First College", degree="Masters", educationStart="2025-09",
+                   school2="Second College", degree2="Bachelors", educationStart2="2021-09")
+    page.evaluate(fill, {"profile": schools})
+    page.evaluate(fill, {"profile": schools})
+    assert page.locator('.education--form').count() == 2 and not page.evaluate("Boolean(window.wrong)")
+    assert page.locator('.select__single-value').all_text_contents() == [
+        "First College", "Masters", "Second College", "Bachelors"]
+    assert page.input_value('#start-year--0') == "2025"
+    assert page.input_value('#start-year--1') == "2021"
     browser.close()
     print("All platform checks passed.")
 

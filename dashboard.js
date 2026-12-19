@@ -7,6 +7,7 @@ const groups=[
  ['Screening answers',{source:'How did you hear about us?',sourceDetail:'Source details',offers:'Outstanding offers or deadlines?',recentGpa:'Current or most recent GPA',gpaScale:'GPA scale for that answer'}],
  ['Contact and education',fields],
  ['Academic details',{educationStart:'School start date',graduation:'Expected graduation',gpa:'Current GPA',undergradGpa:'Undergraduate GPA'}],
+ ['Second education',{school2:'School or university',degree2:'Degree',major2:'Field of study',educationStart2:'School start date',graduation2:'Graduation date'}],
  ['Previous work experience',{experience:'Previous experience summary'}],
  ['Application preferences',{workCountry:'Job country for authorization answers',authType:'Work authorization type',authorized:'Authorized to work?',sponsor:'Require visa sponsorship now or later?',relocate:'Willing to relocate?',salary:'Expected hourly rate (USD)',start:'Earliest start date'}]
 ]
@@ -110,7 +111,7 @@ async function init(){
    if(choices){
     input.add(new Option('Answer manually',''))
     for(const value of choices)input.add(new Option(value,value))
-   }else if(!longAnswer)input.type=({email:'email',educationStart:'month',graduation:'month',start:'date'})[key]||'text'
+   }else if(!longAnswer)input.type=({email:'email',educationStart:'month',graduation:'month',educationStart2:'month',graduation2:'month',start:'date'})[key]||'text'
    input.name=key
    input.value=profile[key]||''
    controls[key]=input

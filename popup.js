@@ -79,7 +79,7 @@ async function applyFields({profile,resume,transcript}){
    job_application_location:'location',applicant_location:'location',candidate_location:'location'}
  const leverKeys={name:'full',email:'email',phone:'phone',org:'company',location:'location',current_location:'location',
   'urls[LinkedIn]':'linkedin','urls[GitHub]':'github','urls[Portfolio]':'website','urls[Other website]':'website'}
- // The saved education describes the first school only.
+ // Fallback for single-school forms without a Greenhouse education container.
  const education={'school--0':'school','degree--0':'degree','discipline--0':'major',
   'start-month--0':'eduStartMonth','start-year--0':'eduStartYear',
   'end-month--0':'eduEndMonth','end-year--0':'eduEndYear'}
@@ -258,14 +258,60 @@ async function applyFields({profile,resume,transcript}){
   }
   return false
  }
- for(const [date,key] of [[profile.educationStart,'eduStart'],[profile.graduation,'eduEnd']]){
+ function addDates(record){
+ for(const [date,key] of [[record.educationStart,'eduStart'],[record.graduation,'eduEnd']]){
   if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(date))continue
-  profile[key+'Year']=date.slice(0,4)
-  profile[key+'Month']=new Date(date+'-01T12:00:00Z').toLocaleString('en-US',{month:'long',timeZone:'UTC'})
+  record[key+'Year']=date.slice(0,4)
+  record[key+'Month']=new Date(date+'-01T12:00:00Z').toLocaleString('en-US',{month:'long',timeZone:'UTC'})
  }
+ }
+ addDates(profile)
  if(profile.graduation)profile.graduationYear=profile.graduation.slice(0,4)
  let count=0
  const review=new Set()
+ const section=gh&&document.querySelector('.education--container input[id^="school--"][role=combobox]')?.closest('.education--container')
+ const rowData=new Map()
+ if(section){
+  const second={school:profile.school2,degree:profile.degree2,major:profile.major2,
+   educationStart:profile.educationStart2,graduation:profile.graduation2}
+  addDates(second)
+  const schools=()=>[...section.querySelectorAll('input[id^="school--"][role=combobox]')].filter(visible)
+  const selection=el=>el.closest('.select__control')?.querySelector('.select__single-value,[class*="singleValue"]')?.innerText.trim()
+  function emptyRow(el){
+   const row=el.closest('.education--form')
+   return row&&!rowData.has(el.id.split('--')[1])&&
+    !row.querySelector('.select__single-value,[class*="singleValue"]')&&
+    ![...row.querySelectorAll('input:not([type=hidden])')].some(input=>input.value)
+  }
+  const unassigned=[]
+  const records=[profile,second].filter((r,i)=>r.school&&(!i||clean(r.school)!==clean(profile.school)))
+  // Reserve existing matches first, even when schools appear in reverse order.
+  for(const record of records){
+   const row=schools().find(el=>selection(el)&&matchesOption(selection(el),record.school,'school'))
+   if(row)rowData.set(row.id.split('--')[1],record)
+   else unassigned.push(record)
+  }
+  for(const record of unassigned){
+   let row=schools().find(emptyRow)
+   if(!row){
+    const add=section.querySelector('button.add-another-button[type=button]')
+    const before=schools()
+    if(!before.length||before.some(el=>!selection(el))||!add||!visible(add)||clean(add.innerText)!=='add another'){
+     review.add('education');break
+    }
+    add.click()
+    for(let i=0;i<30&&!row;i++){
+     await wait(80)
+     row=schools().find(el=>!before.some(old=>old.id===el.id)&&!selection(el)&&!el.value)
+    }
+   }
+   if(!row||!await choose(row,record.school,'school')||!matchesOption(selection(row),record.school,'school')){
+    review.add('school');break
+   }
+   rowData.set(row.id.split('--')[1],record)
+   count++
+  }
+ }
  // Match the question and the entire option set. Never tick an unrelated
  // checkbox, or add a second answer to a choice the applicant already made.
  const groups=[
@@ -324,8 +370,13 @@ async function applyFields({profile,resume,transcript}){
   }
   if(el.value.trim()||(!button&&!['text','tel','email','url','select-one','number','date','month','textarea'].includes(el.type)))continue
   if(wd&&/^(workExperience|education)/.test(automation(el))&&!mapped(el))continue
-  if(gh&&/^(school|degree|discipline|start-month|start-year|end-month|end-year)--[1-9]\d*$/.test(el.id))continue
-  let k=screening(key)||mapped(el)
+  const edu=gh&&el.id.match(/^(school|degree|discipline|start-month|start-year|end-month|end-year)--(\d+)$/)
+  let record=profile
+  if(edu&&section&&section.contains(el)){
+   record=rowData.get(edu[2])
+   if(!record||edu[1]==='school'||el.closest('.select__control')?.querySelector('.select__single-value,[class*="singleValue"]'))continue
+  }else if(edu&&edu[2]!=='0')continue
+  let k=edu?education[edu[1]+'--0']:screening(key)||mapped(el)
   if(!k&&(gh||lever)&&['current location','location city'].includes(key))k='location'
   if(!k&&!button)k=Object.keys(rules).find(k=>rules[k].test(key))
   if(!k)continue
@@ -336,7 +387,7 @@ async function applyFields({profile,resume,transcript}){
   if(el.type==='date'&&k!=='start')continue
   if(el.type==='month'&&k!=='graduation')continue
   if(gh&&k==='country'&&el.closest('[class*="phone"],[class*="Phone"]'))continue
-  let value=profile[k]||(k==='location'?profile.city:'')
+  let value=record[k]||(k==='location'?profile.city:'')
   if(!value){
    if(gh&&(Object.hasOwn(education,el.id)||['phoneCountry','location'].includes(k)))review.add(key)
    continue
