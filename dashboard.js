@@ -214,6 +214,23 @@ $('add').onclick=async()=>{
  $('links').value=invalid.join('\n')
  $('result').textContent=added+' added · '+duplicates+' duplicates · '+invalid.length+' invalid'
 }
+async function loadQueueFile(){
+ $('loadQueue').disabled=true
+ try{
+  const res=await fetch(chrome.runtime.getURL('queue.json'))
+  if(!res.ok)throw Error('No queue.json in the extension folder yet.')
+  const data=await res.json()
+  const entries=Array.isArray(data)?data:data.jobs
+  if((data.format&&data.format!=='ApplyQueue-queue-1')||!Array.isArray(entries))throw Error('Unrecognized queue file format.')
+  const valid=entries.filter(e=>{try{return new URL(e.url).protocol==='https:'}catch{return false}})
+  const {jobs=[]}=await chrome.storage.local.get('jobs')
+  const {jobs:merged,added,updated}=mergeQueue(jobs,valid)
+  await chrome.storage.local.set({jobs:merged})
+  $('queueResult').textContent=added+' added · '+updated+' updated · '+(entries.length-valid.length)+' skipped'
+ }catch(err){$('queueResult').textContent=err.message||'Could not load queue.json.'}
+ finally{$('loadQueue').disabled=false}
+}
+$('loadQueue').onclick=loadQueueFile
 chrome.storage.onChanged.addListener(changes=>{if(changes.jobs)render()})
 init()
 render()

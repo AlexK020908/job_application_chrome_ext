@@ -61,3 +61,24 @@ function uniqueJobs(list){
  }
  return [...grouped.values()]
 }
+
+// Merge a queue file's entries into the saved job list, keeping applied status.
+// Pure: no chrome APIs, so it is unit-testable. Carries per-job resume, cover
+// letter and written answers so autofill can use them later.
+function mergeQueue(list,entries){
+ const out=list.map(j=>({...j}))
+ const meta=['company','role','resume','cover','answers']
+ let added=0,updated=0
+ for(const entry of entries){
+  if(!entry||typeof entry.url!=='string')continue
+  const key=jobKey(entry.url)
+  if(!key)continue
+  const extra={}
+  for(const m of meta)if(entry[m]!==undefined)extra[m]=entry[m]
+  const existing=out.find(x=>jobKey(x.url)===key)
+  if(existing){Object.assign(existing,extra);updated++}
+  else{out.push({url:entry.url,done:false,...extra});added++}
+ }
+ return {jobs:out,added,updated}
+}
+

@@ -31,5 +31,7 @@
 <p>Paste one HTTPS application link per line. Exact duplicates are skipped. Open each job and mark it applied after you submit it.</p>
 <textarea id="links" placeholder="https://…" aria-label="Job links"></textarea>
 <button class="primary" id="add">Add links</button> <span id="result" role="status"></span>
+<p>Or load <code>queue.json</code> from the extension folder. It adds each day's jobs and brings their résumé choice, cover letter and written answers for autofill.</p>
+<button id="loadQueue" type="button">Load queue.json</button> <span id="queueResult" role="status"></span>
 <div id="list"></div></section>
 </main><script src="jobs.js"></script><script src="dashboard.js"></script>

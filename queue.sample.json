@@ -1,0 +1,13 @@
+{
+  "format": "ApplyQueue-queue-1",
+  "jobs": [
+    {
+      "url": "https://job-boards.greenhouse.io/example/jobs/123456",
+      "company": "Example Co",
+      "role": "Software Engineer Intern",
+      "resume": "Default",
+      "cover": { "name": "Example_Co_SWE.pdf", "text": "Dear Hiring Team, ...", "base64": "" },
+      "answers": [ { "q": "Why do you want to work here?", "value": "..." } ]
+    }
+  ]
+}
