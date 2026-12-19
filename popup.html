@@ -1,6 +1,6 @@
 <!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css">
 <body class="popup">
-<header><b>↗</b> ApplyQueue <small>1.11</small> <button id="manage">Manage</button></header>
+<header><b>↗</b> ApplyQueue <small>1.12</small> <button id="manage">Manage</button></header>
 <div id="jobActions">
 <button id="done" disabled>Mark applied</button>
 <button id="next" hidden>Next job ↗</button>
@@ -9,12 +9,13 @@
 <select id="jobTarget" hidden aria-label="Job to mark applied"></select>
 <h2 id="title">Your application</h2>
 <p id="summary"></p>
+<button id="standalone" hidden>Open form in a new tab ↗</button>
 <button id="enableFrame" hidden>Enable embedded Greenhouse</button>
 <button class="primary" id="fill">Fill this page</button>
+<p role="status" id="message"></p>
 <button id="review">Review remaining questions</button>
 <div id="picker" hidden><label>Résumé for this application<select id="choice"></select></label>
 <button id="attach" disabled>Attach selected résumé</button></div>
 <button id="transcriptSetup">Save transcript</button>
 <button id="attachTranscript" hidden>Attach transcript</button>
-<p role="status" id="message"></p>
 <script src="jobs.js"></script><script src="popup.js"></script>

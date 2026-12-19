@@ -10,7 +10,7 @@ with sync_playwright() as p:
     page.add_init_script("""
       const outer='https://example.org/jobs?gh_jid=123'
       const inner='https://job-boards.greenhouse.io/embed/job_app?for=example&token=123'
-      chrome.tabs={query:async()=>[{id:1,url:outer}],create:async o=>window.opened=o.url}
+      chrome.tabs={query:async()=>[{id:1,url:outer}],create:async o=>{window.opened=o.url;return {id:2}},update:async()=>{}}
       chrome.runtime={getURL:x=>x}
       chrome.storage={local:{get:async()=>({profile:{first:'Test',major:'Math',languages:'C',educationStart:'2026-09',graduation:'2027-05'}})}}
       chrome.permissions={contains:async()=>!!window.granted,request:async()=>window.granted=true}
@@ -41,6 +41,8 @@ with sync_playwright() as p:
         r.abort()
     page.route('**/*',route)
     page.goto('https://job-boards.greenhouse.io/popup.html')
+    page.click('#standalone')
+    page.wait_for_function("window.opened==='https://job-boards.greenhouse.io/embed/job_app?for=example&token=123'")
     page.click('#enableFrame')
     page.click('#fill')
     page.get_by_text('Filled 4 fields',exact=False).wait_for()

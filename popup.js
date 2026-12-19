@@ -8,7 +8,7 @@ async function init(){
   try{
    const dest=await destination()
    chrome.tabs.create({url:chrome.runtime.getURL('review.html#'+tab.id+(dest.documentIds?':'+dest.documentIds[0]:''))})
-  }catch{frameHelp()}
+  }catch(err){frameHelp(err)}
  }
  const target=$('jobTarget'),done=$('done')
  const pageKey=jobKey(tab.url)
@@ -68,11 +68,29 @@ async function init(){
  $('summary').textContent=ready?'Use on trusted job forms only. Check all answers before submitting.':'Save your information once to reuse it across applications.'
  const permission={origins:['https://job-boards.greenhouse.io/*']}
  const enable=$('enableFrame')
+ const direct=$('standalone')
+ function offerDirect(frame){
+  if(!frame||!/^\d+$/.test(frame.id)||!/^[-\w]+$/.test(frame.board))return
+  const url=new URL('https://job-boards.greenhouse.io/embed/job_app')
+  url.searchParams.set('for',frame.board)
+  url.searchParams.set('token',frame.id)
+  direct.hidden=false
+  direct.onclick=()=>openQueuedJob(url.href)
+ }
+ const activeUrl=new URL(tab.url||'about:blank')
+ if(['tower-research.com','www.tower-research.com'].includes(activeUrl.hostname)){
+  offerDirect({board:'towerresearchcapital',id:activeUrl.searchParams.get('gh_jid')})
+ }
  const inspect=async()=>{
   if(!tab.url?.startsWith('https://')||!chrome.permissions)return null
   const [top]=await chrome.scripting.executeScript({target:{tabId:tab.id},func:()=>{
    const frame=document.querySelector('iframe#grnhse_iframe,iframe[src^="https://job-boards.greenhouse.io/embed/job_app"]')
-   if(!frame)return document.querySelector('#grnhse_app')&&new URL(location.href).searchParams.has('gh_jid')?'loading':null
+   if(!frame){
+    const id=new URL(location.href).searchParams.get('gh_jid')
+    const script=document.querySelector('script[src*="greenhouse.io/embed/job_board/js"]')
+    if(id&&script)return {id,board:new URL(script.src).searchParams.get('for'),loading:true}
+    return document.querySelector('#grnhse_app')&&id?'loading':null
+   }
    const u=new URL(frame.src,location.href)
    if(u.origin!=='https://job-boards.greenhouse.io'||u.pathname!=='/embed/job_app')return null
    const id=u.searchParams.get('token'),board=u.searchParams.get('for')
@@ -82,14 +100,16 @@ async function init(){
   }})
   return top.result
  }
- function frameHelp(){
-  $('message').textContent='Wait for the application to load, then reopen ApplyQueue. Enable embedded Greenhouse if prompted.'
+ function frameHelp(err){
+  const reason=err?.message||'The form did not respond.'
+  $('message').textContent=reason+(!direct.hidden?' Use “Open form in a new tab”, then click Fill this page there.':'')
  }
  async function destination(){
   const frame=await inspect()
   if(!frame)return {tabId:tab.id}
-  if(frame==='loading')throw Error()
-  if(!await chrome.permissions.contains(permission)){enable.hidden=false;throw Error()}
+  offerDirect(frame)
+  if(frame==='loading'||frame.loading)throw Error('The embedded form is still loading.')
+  if(!await chrome.permissions.contains(permission)){enable.hidden=false;throw Error('Greenhouse access is off.')}
   // Probe metadata only. Profile data and files go to exactly one matching document.
   const probes=await chrome.scripting.executeScript({target:{tabId:tab.id,allFrames:true},func:(id,board)=>{
    const u=new URL(location.href)
@@ -97,7 +117,7 @@ async function init(){
     u.searchParams.get('token')===id&&u.searchParams.get('for')===board&&!!document.querySelector('form.application--form')
   },args:[frame.id,frame.board]})
   const hits=probes.filter(p=>p.result===true&&p.documentId)
-  if(hits.length!==1)throw Error()
+  if(hits.length!==1)throw Error('Chrome could not identify one accessible application frame.')
   return {tabId:tab.id,documentIds:[hits[0].documentId]}
  }
  enable.onclick=async()=>{
@@ -108,10 +128,11 @@ async function init(){
  }
  inspect().then(async frame=>{
   if(!frame)return
-  if(frame==='loading')return frameHelp()
+  offerDirect(frame)
+  if(frame==='loading'||frame.loading)return frameHelp(Error('The embedded form is still loading.'))
   enable.hidden=await chrome.permissions.contains(permission)
-  $('summary').textContent='Embedded Greenhouse application · '+frame.board
- }).catch(()=>{})
+  $('summary').textContent=enable.hidden?'Embedded Greenhouse application · '+frame.board:'Open the form separately and use Fill this page there, or enable access to fill it here.'
+ }).catch(frameHelp)
  if(!ready)$('fill').textContent='Set up profile'
  const docs=resumes??(resume?[resume]:[])
  $('picker').hidden=!docs.length
@@ -128,8 +149,9 @@ async function init(){
    if(!tab.url?.startsWith('https://'))throw Error()
    const dest=await destination()
    const [{result}]=await chrome.scripting.executeScript({target:dest,func:applyFields,args:[data]})
+   if(!result)throw Error('Autofill stopped before returning a result.')
    $('message').textContent=result
-  }catch{frameHelp()}
+  }catch(err){frameHelp(err)}
   finally{$('fill').disabled=false}
  }
  $('fill').onclick=()=>{
@@ -328,7 +350,8 @@ async function applyFields({profile,resume,transcript}){
    el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}))
    await wait(150)
    if(!surveyFields.has(k)){
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
+    const query=k==='degree'?value.replace(/’/g,"'"):value
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,query)
     el.dispatchEvent(new Event('input',{bubbles:true}))
    }
   }
@@ -352,7 +375,7 @@ async function applyFields({profile,resume,transcript}){
   }
   if(button&&el.getAttribute('aria-expanded')==='true')el.click()
   else if(!button){
-   if(el.value===value){
+   if(el.value===value||(k==='degree'&&el.value===value.replace(/’/g,"'"))){
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,'')
     el.dispatchEvent(new Event('input',{bubbles:true}))
    }
