@@ -1,6 +1,12 @@
 <!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css">
 <body class="popup">
-<header><b>↗</b> ApplyQueue <small>1.9</small> <button id="manage">Manage</button></header>
+<header><b>↗</b> ApplyQueue <small>1.10</small> <button id="manage">Manage</button></header>
+<div id="jobActions">
+<button id="done" disabled>Mark applied</button>
+<button id="next" hidden>Next job ↗</button>
+</div>
+<div id="queue" role="status"></div>
+<select id="jobTarget" hidden aria-label="Job to mark applied"></select>
 <h2 id="title">Your application</h2>
 <p id="summary"></p>
 <button class="primary" id="fill">Fill this page</button>
@@ -10,8 +16,4 @@
 <button id="transcriptSetup">Save transcript</button>
 <button id="attachTranscript" hidden>Attach transcript</button>
 <p role="status" id="message"></p>
-<hr>
-<div id="queue"></div>
-<button id="next">Open next job ↗</button>
-<button id="done" hidden>Mark applied</button>
-<script src="popup.js"></script>
+<script src="jobs.js"></script><script src="popup.js"></script>

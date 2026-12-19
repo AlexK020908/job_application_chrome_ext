@@ -7,18 +7,44 @@ async function init(){
   if(!tab.url?.startsWith('https://')){$('message').textContent='Open an HTTPS application first.';return}
   chrome.tabs.create({url:chrome.runtime.getURL('review.html#'+tab.id)})
  }
- const pending=jobs.filter(j=>!j.done)
- const current=pending.find(j=>j.url===tab.url)
- const next=pending.find(j=>j!==current)
- $('queue').textContent=pending.length+' pending · '+(jobs.length-pending.length)+' applied'
- $('next').hidden=!next
- $('next').onclick=()=>chrome.tabs.create({url:next.url})
- $('done').hidden=!current
- $('done').onclick=async()=>{
-  current.done=true
-  await chrome.storage.local.set({jobs})
-  location.reload()
+ const target=$('jobTarget'),done=$('done')
+ const currentKey=jobKey(tab.url)
+ function renderQueue(list,selected=currentKey){
+  const pending=list.filter(j=>!j.done)
+  const current=list.find(j=>jobKey(j.url)===currentKey)
+  const chosen=list.find(j=>jobKey(j.url)===selected)
+  const next=pending.find(j=>jobKey(j.url)!==selected)
+  $('next').hidden=!next
+  $('next').onclick=()=>chrome.tabs.create({url:next.url})
+  target.hidden=!!current||(!pending.length&&!chosen)
+  target.replaceChildren(new Option(currentKey?'Add this page as applied':'Choose a queued job',currentKey))
+  for(const job of pending)target.add(new Option(job.url,jobKey(job.url)))
+  if(!current&&chosen?.done)target.add(new Option(chosen.url,selected))
+  target.value=current?currentKey:selected
+  target.onchange=()=>renderQueue(list,target.value)
+  done.disabled=!selected
+  done.textContent=chosen?.done?'Applied ✓ · Undo':'Mark applied'
+  $('queue').textContent=pending.length+' pending · '+(list.length-pending.length)+' applied'+
+   (!current&&currentKey&&!pending.length?' · Adds this page to your queue':'')
+  done.onclick=async()=>{
+   done.disabled=true
+   try{
+    const {jobs:latest=[]}=await chrome.storage.local.get('jobs')
+    const matches=latest.filter(j=>jobKey(j.url)===selected)
+    if(matches.length){
+     for(const item of matches)item.done=!chosen?.done
+    }else if(selected===currentKey&&currentKey&&!chosen){
+     latest.push({url:tab.url,done:true})
+    }else return renderQueue(latest)
+    await chrome.storage.local.set({jobs:latest})
+    renderQueue(latest,selected)
+   }catch{
+    $('queue').textContent='Could not save. Try again.'
+    done.disabled=false
+   }
+  }
  }
+ renderQueue(jobs)
  const ready=Object.values(profile).some(Boolean)
  $('title').textContent=ready?'Ready to fill':'Set up your profile'
  $('summary').textContent=ready?'Use on trusted job forms only. Check all answers before submitting.':'Save your information once to reuse it across applications.'

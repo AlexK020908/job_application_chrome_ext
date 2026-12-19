@@ -191,15 +191,15 @@ async function render(){
 }
 $('add').onclick=async()=>{
  const {jobs=[]}=await chrome.storage.local.get('jobs')
- const seen=new Set(jobs.map(j=>j.url)),invalid=[]
+ const seen=new Set(jobs.map(j=>jobKey(j.url))),invalid=[]
  let added=0,duplicates=0
  for(const line of $('links').value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean)){
   try{
    const u=new URL(line)
    if(u.protocol!=='https:'||u.username||u.password||/\s/.test(line))throw Error()
-   if(seen.has(u.href)){duplicates++;continue}
+   if(seen.has(jobKey(u.href))){duplicates++;continue}
    jobs.push({url:u.href,done:false})
-   seen.add(u.href)
+   seen.add(jobKey(u.href))
    added++
   }catch{invalid.push(line)}
  }

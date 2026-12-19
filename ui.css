@@ -12,3 +12,8 @@ select,input[type=date],input[type=month]{background:white;color:inherit;width:1
 #rows strong{display:block;margin-bottom:8px}
 footer{position:sticky;bottom:0;background:#f4f6f3;padding:14px 0;border-top:1px solid #ccdcd6}
 footer p{margin:5px 0}
+#jobActions{display:flex;gap:8px;margin:14px 0 6px}
+#jobActions button{flex:1;padding:10px 4px}
+#done{background:#def2e8;border-color:#a8d6c1}
+.popup #queue{font-size:12px;color:#516765}
+#jobTarget{font-size:13px}
