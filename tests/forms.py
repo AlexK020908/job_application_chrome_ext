@@ -143,6 +143,27 @@ with sync_playwright() as pw:
     page.evaluate(fill, {"profile": screening})
     assert page.locator('input,select').evaluate_all('els=>els.map(e=>e.value)') == [
         "social", "Sample post", "No", "Yes", "Yes", "3.25", "4.0"]
+    page.goto("https://jobs.ashbyhq.com/example/application")
+    page.set_content("""
+      <fieldset><label>Do you require US visa sponsorship?*</label>
+        <label><input type=checkbox>No</label><label><input type=checkbox>Yes</label>
+        <label><input type=checkbox>I'm already on an H1B or I'm a Canadian Citizen</label>
+      </fieldset>
+      <label>Your GitHub URL*<input id=github></label>
+      <label>What are you most proud of building? Feel free to share a link or demo.*<input id=project></label>
+      <fieldset><label>Do you have a location preference?*</label>
+        <label><input type=checkbox>NYC</label><label><input type=checkbox>SF</label>
+        <label><input type=checkbox>Either works</label>
+      </fieldset><input type=checkbox id=consent>""")
+    prefs = dict(github=profile["github"], officeChoice="SF", sponsor="Yes", workCountry="United States")
+    page.evaluate(fill, {"profile": prefs})
+    assert page.input_value("#github") == prefs["github"]
+    assert page.input_value("#project") == ""
+    assert page.locator(":checked").count() == 1 and page.get_by_label("SF").is_checked()
+    prefs.update(officeChoice="NYC", github="https://example.org/other")
+    page.evaluate(fill, {"profile": prefs})
+    assert page.locator(":checked").count() == 1 and page.get_by_label("SF").is_checked()
+    assert page.input_value("#github") == profile["github"]
     browser.close()
     print("All platform checks passed.")
 

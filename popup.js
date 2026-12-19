@@ -55,7 +55,7 @@ async function applyFields({profile,resume,transcript}){
  const gh=domain('greenhouse.io')||domain('greenhouse.eu')||
    !!document.querySelector('#grnhse_app form,form#application_form [name="job_application[first_name]"]')
  const lever=domain('lever.co')||!!document.querySelector('form#application-form .application-question input[name="org"]')
- const platform=wd?'Workday':gh?'Greenhouse':lever?'Lever':''
+ const platform=wd?'Workday':gh?'Greenhouse':lever?'Lever':domain('ashbyhq.com')?'Ashby':''
  const prefix=platform?platform+' · ':''
  const automation=el=>el.getAttribute('data-automation-id')||''
  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms))
@@ -176,7 +176,8 @@ async function applyFields({profile,resume,transcript}){
  zip:/^(zip|zip code|postal code|postcode|zip postal code)$/,
  country:/^(country|country of residence|country region)$/,
  linkedin:/^linked ?in( profile)?( link| url)?$/,
- github:/^git ?hub( profile)?( link| url)?$/,
+ github:/^(your )?git ?hub( profile)?( link| url)?$/,
+ proudProject:/^what are you most proud of building( feel free to share a link or demo)?$/,
  website:/^(website|personal website|portfolio|portfolio website)( link| url)?$/,
  company:/^current (company|employer)$/,title:/^current (job )?title$/,
  school:/^(school|university|college|school or university|school university)$/,
@@ -251,6 +252,34 @@ async function applyFields({profile,resume,transcript}){
  if(profile.graduation)profile.graduationYear=profile.graduation.slice(0,4)
  let count=0
  const review=new Set()
+ // Match the question and the entire option set. Never tick an unrelated
+ // checkbox, or add a second answer to a choice the applicant already made.
+ const groups=[
+  {question:/^do you require (us|u s|united states) visa sponsorship$/,key:'visaChoice',
+   options:['no','yes','i m already on an h1b or i m a canadian citizen']},
+  {question:/^do you have a location preference$/,key:'officeChoice',
+   options:['nyc','sf','either works']}
+ ]
+ const canonical=text=>clean(text).replace(/h 1 ?b|h1 b/g,'h1b')
+ for(const box of document.querySelectorAll('fieldset,[role=group],[role=radiogroup]')){
+  if(!visible(box)||box.closest('form:has(input[type=password])'))continue
+  const header=box.querySelector('legend,.ashby-application-form-question-title,:scope > label')
+  const question=clean(header?.textContent||box.getAttribute('aria-label'))
+  const spec=groups.find(g=>g.question.test(question))
+  if(!spec)continue
+  const peers=[...box.querySelectorAll('input[type=checkbox],input[type=radio]')]
+  if(peers.some(n=>n.checked))continue
+  const names=peers.map(n=>canonical(n.labels?.[0]?.innerText||n.getAttribute('aria-label')||n.parentElement?.innerText))
+  const target=peers[names.indexOf(canonical(profile[spec.key]))]
+  if(peers.length!==spec.options.length||!spec.options.every(name=>names.includes(name))||
+     !target||!visible(target)){
+   review.add(question)
+   continue
+  }
+  target.click()
+  if(target.checked)count++
+  else review.add(question)
+ }
  let sourceMatched=false,recentMatched=false
  for(const el of document.querySelectorAll('input,select,textarea,button[data-automation-id]')){
   if(!visible(el)||el.closest('form:has(input[type=password])'))continue
@@ -279,7 +308,7 @@ async function applyFields({profile,resume,transcript}){
   if(!k)continue
   if(k==='sourceDetail'&&!sourceMatched)continue
   if(k==='gpaScale'&&!recentMatched)continue
-  if(el.type==='textarea'&&!['experience','sourceDetail','source'].includes(k))continue
+  if(el.type==='textarea'&&!['experience','sourceDetail','source','proudProject','github'].includes(k))continue
   if(el.type==='number'&&!['recentGpa','gpaScale','gpa','undergradGpa','graduationYear','eduStartYear','eduEndYear','salary'].includes(k))continue
   if(el.type==='date'&&k!=='start')continue
   if(el.type==='month'&&k!=='graduation')continue

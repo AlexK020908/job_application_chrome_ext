@@ -2,6 +2,8 @@ const $=id=>document.getElementById(id)
 const fields={first:'First name',last:'Last name',email:'Email',phone:'Phone',phoneCountry:'Phone country (full name)',address1:'Address line 1',address2:'Address line 2',city:'City',location:'Full location (city, region, country)',state:'State or province',zip:'Postal code',country:'Country',linkedin:'LinkedIn URL',github:'GitHub URL',website:'Portfolio URL',company:'Current company',title:'Current job title',school:'School or university',degree:'Degree',major:'Field of study'}
 
 const groups=[
+ ['Application questions',{visaChoice:'U.S. sponsorship when H-1B / Canadian is a separate option',officeChoice:'NYC or SF preference'}],
+ ['Project highlight',{proudProject:'What are you most proud of building?'}],
  ['Screening answers',{source:'How did you hear about us?',sourceDetail:'Source details',offers:'Outstanding offers or deadlines?',recentGpa:'Current or most recent GPA',gpaScale:'GPA scale for that answer'}],
  ['Contact and education',fields],
  ['Academic details',{educationStart:'School start date',graduation:'Expected graduation',gpa:'Current GPA',undergradGpa:'Undergraduate GPA'}],
@@ -84,11 +86,13 @@ async function init(){
   for(const [key,label] of Object.entries(items)){
    const wrap=document.createElement('label')
    const binary=['authorized','sponsor','relocate','offers'].includes(key)
-   const input=document.createElement(binary?'select':key==='experience'?'textarea':'input')
-   if(binary){
+   const choices=binary?['Yes','No']:key==='visaChoice'?['Yes','No',"I'm already on an H1B or I'm a Canadian Citizen"]:key==='officeChoice'?['NYC','SF','Either works']:null
+   const longAnswer=['experience','proudProject'].includes(key)
+   const input=document.createElement(choices?'select':longAnswer?'textarea':'input')
+   if(choices){
     input.add(new Option('Answer manually',''))
-    for(const value of ['Yes','No'])input.add(new Option(value,value))
-   }else if(key!=='experience')input.type=({email:'email',educationStart:'month',graduation:'month',start:'date'})[key]||'text'
+    for(const value of choices)input.add(new Option(value,value))
+   }else if(!longAnswer)input.type=({email:'email',educationStart:'month',graduation:'month',start:'date'})[key]||'text'
    input.name=key
    input.value=profile[key]||''
    controls[key]=input
