@@ -2,6 +2,19 @@ const $=id=>document.getElementById(id)
 $('manage').onclick=()=>chrome.runtime.openOptionsPage()
 async function init(){
  const [tab]=await chrome.tabs.query({active:true,currentWindow:true})
+ // Rebuild the whole popup so fill and attachment actions follow the queue too.
+ async function stillCurrent(){
+  const [active]=await chrome.tabs.query({active:true,currentWindow:true})
+  if(active?.id===tab.id&&active.url===tab.url&&!active.pendingUrl)return true
+  location.reload()
+  return false
+ }
+ chrome.tabs.onActivated?.addListener(info=>{
+  if(info.windowId===tab.windowId&&info.tabId!==tab.id)location.reload()
+ })
+ chrome.tabs.onUpdated?.addListener((id,change)=>{
+  if(id===tab.id&&(change.url||change.status==='complete'))stillCurrent()
+ })
  const {jobs=[],profile={},resume,resumes,transcript}=await chrome.storage.local.get(['jobs','profile','resume','resumes','transcript'])
  $('review').onclick=async()=>{
   if(!tab.url?.startsWith('https://')){$('message').textContent='Open an HTTPS application first.';return}
@@ -12,11 +25,18 @@ async function init(){
  }
  const target=$('jobTarget'),done=$('done')
  const pageKey=jobKey(tab.url)
- const original=(await chrome.storage.session?.get('job:'+tab.id))?.['job:'+tab.id]
- const redirected=pageKey&&original&&!jobs.some(j=>jobKey(j.url)===pageKey)&&jobs.some(j=>jobKey(j.url)===original)
- const currentKey=redirected?original:pageKey
- function renderQueue(list,selected=currentKey){
+ const slot='job:'+tab.id
+ let binding=(await chrome.storage.session?.get(slot))?.[slot]
+ async function remember(key){
+  binding=key?{key,page:pageKey}:null
+  await chrome.storage.session?.set({[slot]:binding})
+ }
+ const initial=queueKey(jobs,pageKey,binding)
+ if(pageKey)await remember(jobs.some(j=>jobKey(j.url)===initial)?initial:null)
+ function renderQueue(list,selected=queueKey(list,pageKey,binding)){
   list=uniqueJobs(list)
+  const currentKey=queueKey(list,pageKey,binding)
+  const redirected=currentKey!==pageKey
   const pending=list.filter(j=>!j.done)
   const current=list.find(j=>jobKey(j.url)===currentKey)
   const chosen=list.find(j=>jobKey(j.url)===selected)
@@ -25,12 +45,21 @@ async function init(){
   $('next').disabled=false
   $('next').onclick=async()=>{
    $('next').disabled=true
+   done.disabled=true
    try{
+    if(!await stillCurrent())return
     const {jobs:latest=[]}=await chrome.storage.local.get('jobs')
     const job=nextPending(latest,selected)
-    if(job)await openQueuedJob(job.url)
+    if(job){
+     await openQueuedJob(job.url)
+     await stillCurrent()
+    }
     else renderQueue(latest,selected)
-   }finally{$('next').disabled=false}
+   }catch{
+    $('queue').textContent='Could not open the next job. Try again.'
+    $('next').disabled=false
+    done.disabled=!selected
+   }
   }
   target.hidden=(!redirected&&!!current)||(!pending.length&&!chosen)
   target.replaceChildren(new Option(pageKey?'Add this page as applied':'Choose a queued job',pageKey))
@@ -39,13 +68,19 @@ async function init(){
   target.value=selected
   target.onchange=()=>renderQueue(list,target.value)
   done.disabled=!selected
+  done.classList.toggle('applied',!!chosen?.done)
   done.textContent=chosen?.done?'Applied ✓ · Undo':'Mark applied'
+  $('jobStatus').textContent=chosen
+   ?'Job '+(list.indexOf(chosen)+1)+' of '+list.length+' · '+(chosen.done?'Applied ✓':'Pending')
+   :pageKey?'This page is outside your queue':'Choose a queued job'
+  $('jobStatus').title=chosen?.url||tab.url||''
   $('queue').textContent=pending.length+' pending · '+(list.length-pending.length)+' applied'+
    (!current&&currentKey&&!pending.length?' · Adds this page to your queue':'')
   done.onclick=async()=>{
    done.disabled=true
    $('next').disabled=true
    try{
+    if(!await stillCurrent())return
     const {jobs:latest=[]}=await chrome.storage.local.get('jobs')
     const matches=latest.filter(j=>jobKey(j.url)===selected)
     if(matches.length){
@@ -54,6 +89,7 @@ async function init(){
      latest.push({url:tab.url,done:true})
     }else return renderQueue(latest)
     await chrome.storage.local.set({jobs:latest})
+    if(pageKey)await remember(selected)
     renderQueue(latest,selected)
    }catch{
     $('queue').textContent='Could not save. Try again.'
@@ -63,6 +99,9 @@ async function init(){
   }
  }
  renderQueue(jobs)
+ chrome.storage.onChanged?.addListener((changes,area)=>{
+  if(area==='local'&&changes.jobs)renderQueue(changes.jobs.newValue||[])
+ })
  const ready=Object.values(profile).some(Boolean)
  $('title').textContent=ready?'Ready to fill':'Set up your profile'
  $('summary').textContent=ready?'Use on trusted job forms only. Check all answers before submitting.':'Save your information once to reuse it across applications.'

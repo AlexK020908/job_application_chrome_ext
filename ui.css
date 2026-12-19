@@ -14,7 +14,8 @@ footer{position:sticky;bottom:0;background:#f4f6f3;padding:14px 0;border-top:1px
 footer p{margin:5px 0}
 #jobActions{display:flex;gap:8px;margin:14px 0 6px}
 #jobActions button{flex:1;padding:10px 4px}
-#done{background:#def2e8;border-color:#a8d6c1}
+#done.applied{background:#116553;border-color:#116553;color:white}
+#jobStatus{display:block;font-size:14px}
 .popup #queue{font-size:12px;color:#516765}
 #jobTarget{font-size:13px}
 .reviewActions label[hidden]{display:none}

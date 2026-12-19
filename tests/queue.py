@@ -8,13 +8,14 @@ with sync_playwright() as p:
     view.set_default_timeout(2500)
     view.add_init_script("""
       chrome.tabs={query:async()=>[{id:Number(localStorage.tab||2),url:localStorage.active}],
-        create:async({url})=>{localStorage.opened=url;return {id:7}},
-        update:async id=>{localStorage.tab=id}}
-      chrome.storage={local:{
+        create:async({url})=>{localStorage.opened=url;return {id:Number(localStorage.tab||2)+1}},
+        update:async id=>{localStorage.tab=id;localStorage.active=localStorage.opened},
+        onUpdated:{addListener:f=>window.updated=f}}
+      chrome.storage={onChanged:{addListener:f=>window.changed=f},local:{
         get:async()=>({jobs:JSON.parse(localStorage.jobs||'[]')}),
         set:async data=>localStorage.jobs=JSON.stringify(data.jobs)
       },session:{
-        set:async obj=>{localStorage.tabs=JSON.stringify(obj)},
+        set:async obj=>{localStorage.tabs=JSON.stringify({...JSON.parse(localStorage.tabs||'{}'),...obj})},
         get:async()=>JSON.parse(localStorage.tabs||'{}')
       }}
     """)
@@ -52,21 +53,39 @@ with sync_playwright() as p:
     open_page(base,[other,base,board,tower,last])
     view.click('#done')
     view.click('#next')
+    view.wait_for_function("document.querySelector('#jobStatus')?.textContent==='Job 3 of 4 · Pending'")
     assert view.evaluate('localStorage.opened')==board
     view.evaluate("localStorage.active='https://example.org/thanks'")
     view.reload()
     view.click('#done')
     assert [j['done'] for j in jobs()]==[False,True,True,True,False]
     view.click('#next')
+    view.wait_for_function("document.querySelector('#jobStatus')?.textContent==='Job 4 of 4 · Pending'")
     assert view.evaluate('localStorage.opened')==last
     view.evaluate('localStorage.active=localStorage.opened')
     view.reload()
     view.click('#done')
     view.click('#next')
+    view.wait_for_function("document.querySelector('#jobStatus')?.textContent==='Job 1 of 4 · Pending'")
     assert view.evaluate('localStorage.opened')==other
     view.evaluate('localStorage.active=localStorage.opened')
     view.reload()
     view.click('#done')
     assert view.is_hidden('#next') and all(j['done'] for j in jobs())
+    view.evaluate("""()=>{localStorage.active='https://example.org/job?id=99'
+      updated(Number(localStorage.tab),{url:localStorage.active})}""")
+    view.get_by_text('This page is outside your queue').wait_for()
+    view.click('#done')
+    assert len(jobs())==6 and all(j['done'] for j in jobs())
+    view.evaluate("""()=>{const data=JSON.parse(localStorage.jobs)
+      data.at(-1).done=false
+      localStorage.jobs=JSON.stringify(data)
+      changed({jobs:{newValue:data}},'local')}""")
+    assert view.inner_text('#jobStatus')=='Job 5 of 5 · Pending'
+    assert view.inner_text('#queue')=='1 pending · 4 applied'
+    view.evaluate("localStorage.active='"+base+"'")
+    view.click('#done')
+    view.get_by_text('Job 2 of 5 · Applied ✓').wait_for()
+    assert not jobs()[-1]['done']
     print('Queue matching, redirects, duplicate links, wraparound and completion passed')
     browser.close()

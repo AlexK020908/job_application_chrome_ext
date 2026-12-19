@@ -1,11 +1,11 @@
 <!doctype html><meta charset="utf-8"><link rel="stylesheet" href="ui.css">
 <body class="popup">
-<header><b>↗</b> ApplyQueue <small>1.13</small> <button id="manage">Manage</button></header>
+<header><b>↗</b> ApplyQueue <small>1.14</small> <button id="manage">Manage</button></header>
 <div id="jobActions">
 <button id="done" disabled>Mark applied</button>
 <button id="next" hidden>Next job ↗</button>
 </div>
-<div id="queue" role="status"></div>
+<div role="status"><strong id="jobStatus"></strong><div id="queue"></div></div>
 <select id="jobTarget" hidden aria-label="Job to mark applied"></select>
 <h2 id="title">Your application</h2>
 <p id="summary"></p>

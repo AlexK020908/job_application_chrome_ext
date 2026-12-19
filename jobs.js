@@ -27,7 +27,18 @@ function jobKey(raw){
  }catch{return ''}
 }
 
-// Keep the original queue entry across redirects for the lifetime of this tab.
+// A receipt can lose the posting ID. Never carry a tab's status onto a new posting.
+function queueKey(list,pageKey,binding){
+ const known=key=>list.some(j=>jobKey(j.url)===key)
+ if(!pageKey||known(pageKey))return pageKey
+ const previous=typeof binding==='string'?binding:binding?.key
+ if(!previous||!known(previous))return pageKey
+ if(binding.page===pageKey)return previous
+ if(!pageKey.startsWith('https://'))return pageKey
+ const path=new URL(pageKey).pathname
+ return /\/(?:thanks|thank[-_]?you|confirmation|success|application[-_]submitted)\/?$/i.test(path)?previous:pageKey
+}
+
 async function openQueuedJob(url){
  const tab=await chrome.tabs.create({url,active:false})
  if(chrome.storage.session)await chrome.storage.session.set({['job:'+tab.id]:jobKey(url)})
