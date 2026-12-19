@@ -1,6 +1,6 @@
 <!doctype html><meta charset="utf-8"><title>ApplyQueue · Dashboard</title><link rel="stylesheet" href="ui.css">
 <body><main>
-<header><b>↗</b> ApplyQueue <small>v1.5.0 · Saved on this device</small></header>
+<header><b>↗</b> ApplyQueue <small>v1.6.0 · Saved on this device</small></header>
 <h1>Application desk</h1>
 <p>Save your details, then pin ApplyQueue in Chrome’s Extensions menu. On a trusted application page, click the extension and choose “Fill this page”. On Workday, repeat on each step. For location suggestions, save the exact full location shown by the site. Review everything before submitting.</p>
 <section id="academic"><h2>Academic transcript</h2>
@@ -15,6 +15,11 @@
 <details open><summary>Import a private ApplyQueue profile</summary>
 <p>Choose a local JSON bundle to fill empty fields and add résumés. Review the changes before saving.</p>
 <input id="bundle" type="file" accept=".json" aria-label="Import profile"><span id="notice" role="status"></span></details>
+<h3>Optional Greenhouse demographics</h3>
+<p>Leave a field blank to skip it. Enter the exact option from the survey or choose to decline. Answers are saved locally and shared with matching Greenhouse survey fields when you use Fill this page.</p>
+<div class="grid" id="survey"></div>
+<button type="button" id="declineAll">Decline all four</button>
+<button type="button" id="skipAll">Leave all blank</button>
 <div id="fields"></div>
 <h3>Résumé library</h3>
 <p>Choose multiple files at once or add more later. Give each version a unique label. Employers see the original filename. PDF, DOC or DOCX up to 5 MB each.</p>

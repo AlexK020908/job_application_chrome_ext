@@ -78,6 +78,24 @@ async function init(){
  addDocs(resumes??(resume?[resume]:[]))
  $('saved').textContent=''
  const controls={}
+ const surveyFields={diGender:'Gender',diOrientation:'Sexual orientation',diDisability:'Disability',diRace:'Race & ethnicity'}
+ for(const [name,title] of Object.entries(surveyFields)){
+  const label=document.createElement('label'),input=document.createElement('input')
+  label.textContent=title
+  input.name=name
+  input.placeholder='Skip this question'
+  input.autocomplete='off'
+  input.value=profile[name]||''
+  controls[name]=input
+  label.append(input)
+  $('survey').append(label)
+ }
+ function setSurvey(value){
+  for(const input of $('survey').querySelectorAll('input'))input.value=value
+  dirty()
+ }
+ $('declineAll').onclick=()=>setSurvey("I don't wish to answer")
+ $('skipAll').onclick=()=>setSurvey('')
  for(const [heading,items] of groups){
   const h=document.createElement('h3'),grid=document.createElement('div')
   h.textContent=heading

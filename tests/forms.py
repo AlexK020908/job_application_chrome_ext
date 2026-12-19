@@ -164,6 +164,24 @@ with sync_playwright() as pw:
     page.evaluate(fill, {"profile": prefs})
     assert page.locator(":checked").count() == 1 and page.get_by_label("SF").is_checked()
     assert page.input_value("#github") == profile["github"]
+    page.goto("https://job-boards.greenhouse.io/example/jobs/2")
+    page.set_content("""
+      <div class="demographic--container">
+        <label for="survey">Gender</label>
+        <div class="select__control"><span class="select__placeholder">Select...</span>
+          <input id="survey" role="combobox" aria-controls="answers" onmouseup="answers.hidden=false">
+        </div>
+        <div hidden role="listbox" id="answers">
+          <div role="option" onclick="document.querySelector('span').className='select__single-value';
+             document.querySelector('span').textContent=this.textContent;answers.hidden=true">Prefer not to say</div>
+        </div>
+      </div>
+      <label>Gender<input id=outside></label>""")
+    page.evaluate(fill, {"profile": {}})
+    assert page.inner_text("span") == "Select..."
+    page.evaluate(fill, {"profile": {"diGender": "I don't wish to answer"}})
+    assert page.inner_text("span") == "Prefer not to say"
+    assert not page.input_value("#outside")
     browser.close()
     print("All platform checks passed.")
 

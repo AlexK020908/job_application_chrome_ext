@@ -34,7 +34,14 @@ async function init(){
    $('message').textContent=result
   }catch{$('message').textContent='Open the application directly in an HTTPS tab and try again. Embedded or restricted pages may require manual entry.'}
  }
- $('fill').onclick=()=>ready?run({profile}):chrome.runtime.openOptionsPage()
+ $('fill').onclick=()=>{
+  if(!ready)return chrome.runtime.openOptionsPage()
+  const values={...profile}
+  if(!/^https:\/\/(?:[a-z0-9-]+\.)*greenhouse\.(io|eu)\//i.test(tab.url||'')){
+   for(const key of ['diGender','diOrientation','diDisability','diRace'])delete values[key]
+  }
+  return run({profile:values})
+ }
  $('transcriptSetup').onclick=()=>chrome.tabs.create({url:chrome.runtime.getURL('dashboard.html#academic')})
  if(transcript){
   $('transcriptSetup').textContent='Manage transcript'
@@ -185,8 +192,13 @@ async function applyFields({profile,resume,transcript}){
  }
  if(profile.first&&profile.last)profile.full=profile.first+' '+profile.last
  // Only choose a single exact match in a list belonging to the current control.
+ const survey=new Map([['gender','diGender'],['sexual orientation','diOrientation'],
+  ['disability','diDisability'],['race ethnicity','diRace'],['race and ethnicity','diRace']])
+ const surveyFields=new Set(survey.values())
+ const decline=/^(i )?(don t wish to answer|do not wish to answer|prefer not to (say|answer|disclose)|decline to (answer|self identify|disclose))$/
  function matchesOption(text,value,k){
   const a=clean(text),b=clean(value)
+  if(surveyFields.has(k))return a===b||(decline.test(b)&&decline.test(a))
   if(a===b)return true
   if(k==='source'&&/^linked ?in$/.test(b))return /^(online )?linked ?in( specify whether job post employee post or direct message| job post| jobs)?$/.test(a)
   if(k==='school'&&b.endsWith(' university')&&profile.city&&a===b+' in the city of '+clean(profile.city))return true
@@ -213,8 +225,10 @@ async function applyFields({profile,resume,transcript}){
    el.focus()
    el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}))
    await wait(150)
-   Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
-   el.dispatchEvent(new Event('input',{bubbles:true}))
+   if(!surveyFields.has(k)){
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value)
+    el.dispatchEvent(new Event('input',{bubbles:true}))
+   }
   }
   for(let i=0;i<35;i++){
    await wait(100)
@@ -231,7 +245,7 @@ async function applyFields({profile,resume,transcript}){
     const control=el.closest('[class*="control"],[class*="Control"]')
     const selected=control?.querySelector('[class*="singleValue"],[class*="single-value"],[class*="multiValue"],[class*="multi-value"]')
     if(k==='source'&&selected)el.blur()
-    return !!selected
+    return !!selected&&(!surveyFields.has(k)||matchesOption(selected.innerText,value,k))
    }
   }
   if(button&&el.getAttribute('aria-expanded')==='true')el.click()
@@ -284,6 +298,15 @@ async function applyFields({profile,resume,transcript}){
  for(const el of document.querySelectorAll('input,select,textarea,button[data-automation-id]')){
   if(!visible(el)||el.closest('form:has(input[type=password])'))continue
   const key=label(el).replace(/^(job application |applicant |candidate )/,'')
+  if(el.closest('.demographic--container')){
+   const field=survey.get(key)
+   if(!gh||!field||!profile[field]||!el.matches('input[role=combobox]')||el.value.trim())continue
+   const box=el.closest('.select__control')
+   if(!box||box.querySelector('.select__single-value,.select__multi-value'))continue
+   if(await choose(el,profile[field],field))count++
+   else review.add(key)
+   continue
+  }
   if(el.required&&!el.validity.valid)review.add(key||'unlabelled field')
   const button=el.tagName==='BUTTON'
   if(el.type==='radio'&&el.name){
