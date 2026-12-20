@@ -30,8 +30,25 @@ function jobKey(raw){
 // A receipt can lose the posting ID. Never carry a tab's status onto a new posting.
 function queueKey(list,pageKey,binding){
  const known=key=>list.some(j=>jobKey(j.url)===key)
- if(!pageKey||known(pageKey))return pageKey
  const previous=typeof binding==='string'?binding:binding?.key
+ // A queued link that lands somewhere else is still that job: either a redirect
+ // seen on the first visit after opening it (binding is still a plain string), or
+ // the same site's apply page for the same posting ID (Details/123 -> Apply/123).
+ // This exact page was already linked to a queued job in this tab.
+ if(pageKey&&binding?.page===pageKey&&previous&&known(previous))return previous
+ if(pageKey&&previous&&previous!==pageKey&&known(previous)&&pageKey.startsWith('https://')){
+  const from=list.find(j=>jobKey(j.url)===previous)
+  try{
+   const a=new URL(from.url),b=new URL(pageKey)
+   const site=h=>h.split('.').slice(-2).join('.')
+   if(site(a.hostname)===site(b.hostname)){
+    if(typeof binding==='string')return previous
+    const ids=u=>(u.pathname+u.search).match(/\d{4,}/g)||[]
+    if(!known(pageKey)&&ids(a).some(id=>ids(b).includes(id)))return previous
+   }
+  }catch{}
+ }
+ if(!pageKey||known(pageKey))return pageKey
  if(!previous||!known(previous))return pageKey
  if(binding.page===pageKey)return previous
  if(!pageKey.startsWith('https://'))return pageKey

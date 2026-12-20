@@ -80,7 +80,7 @@ async function init(){
  addDocs(resumes??(resume?[resume]:[]))
  $('saved').textContent=''
  const controls={}
- const surveyFields={diGender:'Gender',diOrientation:'Sexual orientation',diDisability:'Disability',diRace:'Race & ethnicity'}
+ const surveyFields={diGender:'Gender',diHispanic:'Hispanic or Latino? (enter Yes or No)',diOrientation:'Sexual orientation',diDisability:'Disability status',diVeteran:'Veteran status',diRace:'Race & ethnicity'}
  for(const [name,title] of Object.entries(surveyFields)){
   const label=document.createElement('label'),input=document.createElement('input')
   label.textContent=title

@@ -16,6 +16,11 @@ async function init(){
   if(id===tab.id&&(change.url||change.status==='complete'))stillCurrent()
  })
  const {jobs=[],profile={},resume,resumes,transcript}=await chrome.storage.local.get(['jobs','profile','resume','resumes','transcript'])
+ // Optional local profile (git-ignored): demographics + employment written outside the UI.
+ try{
+  const r=await fetch(chrome.runtime.getURL('profile.local.json'))
+  if(r.ok){const local=await r.json();for(const [k,v] of Object.entries(local))if(typeof v==='string'&&v&&!profile[k])profile[k]=v}
+ }catch{}
  $('review').onclick=async()=>{
   if(!tab.url?.startsWith('https://')){$('message').textContent='Open an HTTPS application first.';return}
   try{
@@ -27,6 +32,10 @@ async function init(){
  const pageKey=jobKey(tab.url)
  const slot='job:'+tab.id
  let binding=(await chrome.storage.session?.get(slot))?.[slot]
+ // Match answers to the queued job this page belongs to, even after a redirect.
+ const resolvedKey=queueKey(jobs,pageKey,binding)
+ const currentJob=uniqueJobs(jobs).find(j=>resolvedKey&&jobKey(j.url)===resolvedKey)
+ const jobData=currentJob&&(currentJob.answers?.length||currentJob.cover)?currentJob:null
  async function remember(key){
   binding=key?{key,page:pageKey}:null
   await chrome.storage.session?.set({[slot]:binding})
@@ -199,6 +208,12 @@ async function init(){
      }
     }catch{$('message').textContent=result+' Additional matching stopped. Try Review remaining questions.'}
    }
+   if(data.profile&&jobData){
+    try{
+     const extra=await fillJobData(dest,jobData)
+     $('message').textContent+='\n'+extra.text+extra.file
+    }catch{$('message').textContent+='\nCover letter / written answers could not be filled. Try the separate button.'}
+   }
   }catch(err){frameHelp(err)}
   finally{$('fill').disabled=false}
  }
@@ -206,7 +221,7 @@ async function init(){
   if(!ready)return chrome.runtime.openOptionsPage()
   const values={...profile}
   if(!/^https:\/\/(?:[a-z0-9-]+\.)*greenhouse\.(io|eu)\//i.test(tab.url||'')){
-   for(const key of ['diGender','diOrientation','diDisability','diRace'])delete values[key]
+   for(const key of ['diGender','diOrientation','diDisability','diRace','diHispanic','diVeteran'])delete values[key]
   }
   return run({profile:values})
  }
@@ -218,6 +233,23 @@ async function init(){
   $('attachTranscript').onclick=()=>run({transcript})
  }
  $('attach').onclick=()=>{const selected=docs[$('choice').value];if(selected)run({resume:selected})}
+ // Per-job cover letter + written answers, loaded from queue.json.
+ if(jobData){
+  const btn=$('fillJob')
+  btn.hidden=false
+  btn.onclick=async()=>{
+   if(!tab.url?.startsWith('https://')){$('message').textContent='Open an HTTPS application first.';return}
+   btn.disabled=true
+   $('message').textContent='Matching cover letter and written answers\u2026'
+   try{
+    const dest=await destination()
+    const filled=await fillJobData(dest,jobData)
+    let note=filled.text+filled.file
+    $('message').textContent=note||'No matching cover letter or answer fields were found on this page. Check it, or use Review remaining questions.'
+   }catch(err){frameHelp(err)}
+   finally{btn.disabled=false}
+  }
+ }
 }
 init()
 
@@ -607,6 +639,89 @@ async function applyFields({profile,resume,transcript}){
   if(target.checked)count++
   else review.add(question)
  }
+ // Self-identification dropdowns (gender, Hispanic/Latino, race, veteran, disability,
+ // orientation). Values come only from the saved profile; nothing is guessed. Tolerant
+ // option matching copes with long Greenhouse option text.
+ function selfPredicate(key,profVal){
+  const v=clean(profVal)
+  if(!v)return null
+  if(key==='diDisability'&&/^no/.test(v))return o=>o.startsWith('no')&&o.includes('disab')&&!o.includes('wish')
+  if(key==='diVeteran'&&v.includes('not a protected'))return o=>o.startsWith('i am not a protected veteran')
+  if(/wish|decline|prefer not/.test(v))return o=>o.includes('wish')||o.includes('decline')||o.includes('prefer not')
+  return o=>o===v||o.includes(v)
+ }
+ async function selfChoose(el,pred){
+  if(el.tagName==='SELECT'){
+   const opts=[...el.options].filter(o=>o.value&&!o.disabled)
+   let m=opts.filter(o=>clean(o.text)==='' ? false : pred(clean(o.text)))
+   const exact=m.filter(o=>pred(clean(o.text)))
+   if(m.length!==1)return false
+   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set.call(el,m[0].value)
+   fire(el);return !!el.value
+  }
+  const control=el.closest('[class*="control"],[class*="Control"]')
+  if(control&&control.querySelector('[class*="singleValue"],[class*="single-value"],[class*="multiValue"]'))return false
+  el.scrollIntoView({block:'center'})
+  el.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0}))
+  el.focus()
+  el.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,button:0}))
+  for(let i=0;i<30;i++){
+   await wait(100)
+   const id=el.getAttribute('aria-controls')||el.getAttribute('aria-owns')
+   const list=id?document.getElementById(id):el.parentElement?.querySelector('[role=listbox]')
+   if(!list)continue
+   const opts=[...list.querySelectorAll('[role=option]')].filter(o=>visible(o)&&!o.matches('[aria-disabled=true]'))
+   const m=opts.filter(o=>pred(clean(o.innerText)))
+   if(m.length!==1)continue
+   m[0].click();await wait(120)
+   const sel=el.closest('[class*="control"],[class*="Control"]')?.querySelector('[class*="singleValue"],[class*="single-value"],[class*="multiValue"]')
+   return !!sel
+  }
+  el.blur();return false
+ }
+ const selfIdMap=[[/^gender$/,'diGender'],[/hispanic|latino/,'diHispanic'],[/identify your race|race and ethnicity|race ethnicity|^race$|^ethnicity$/,'diRace'],[/veteran/,'diVeteran'],[/disabilit/,'diDisability'],[/sexual orientation|^orientation$/,'diOrientation']]
+ {
+  const seenSelf=new Set()
+  for(const el of document.querySelectorAll('select, input[role=combobox]')){
+   if(!visible(el)||el.closest('form:has(input[type=password])'))continue
+   if(el.tagName!=='SELECT'&&el.value.trim())continue
+   if(el.tagName==='SELECT'&&el.selectedOptions[0]?.value&&!/^select|^choose/i.test(el.selectedOptions[0].text||''))continue
+   const key=clean(label(el))
+   const rule=selfIdMap.find(([re])=>re.test(key))
+   if(!rule||seenSelf.has(rule[1]))continue
+   const pred=selfPredicate(rule[1],profile[rule[1]])
+   if(!pred)continue
+   seenSelf.add(rule[1])
+   if(await selfChoose(el,pred)){count++;review.delete(key)}
+   else review.add(key||rule[1])
+  }
+ }
+ // Employment block: fill the first empty row from the saved employment record.
+ {
+  const heads=[...document.querySelectorAll('h1,h2,h3,h4,legend,div,span,p')].filter(n=>visible(n)&&clean(n.textContent)==='employment')
+  const hasCompany=r=>[...r.querySelectorAll('input')].some(el=>clean(label(el))==='company name')
+  for(const head of heads){
+   let root=head.parentElement
+   for(let d=0;root&&d<6&&!hasCompany(root);d++)root=root.parentElement
+   if(!root||!hasCompany(root))continue
+   const byLabel=lab=>[...root.querySelectorAll('input,select')].find(el=>visible(el)&&clean(label(el))===lab)
+   const setText=(lab,val)=>{
+    const el=byLabel(lab); if(!el||!val||el.value.trim())return
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,String(val)); fire(el); if(el.value)count++
+   }
+   const setMonth=async(lab,val)=>{
+    const el=byLabel(lab); if(!el||!val)return
+    if(await selfChoose(el,o=>o===clean(val)))count++; else review.add(lab)
+   }
+   setText('company name',profile.empCompany)
+   setText('title',profile.empTitle)
+   await setMonth('start date month',profile.empStartMonth)
+   setText('start date year',profile.empStartYear)
+   await setMonth('end date month',profile.empEndMonth)
+   setText('end date year',profile.empEndYear)
+   break
+  }
+ }
  let sourceMatched=false,recentMatched=false
  for(const el of document.querySelectorAll('input,select,textarea,button[data-automation-id]')){
   if(ashby&&el.closest(ashbyRow))continue
@@ -686,4 +801,63 @@ async function applyFields({profile,resume,transcript}){
   }
  }
  return prefix+'Filled '+count+' fields. Review all steps and submit manually.'+(wd?' Run again on each step.':'')+(review.size?'\nReview fields including '+[...review].slice(0,6).join(', ')+'.':'')+(!gh&&document.querySelector('iframe')?'\nEmbedded forms may need to be opened separately.':'')
+}
+
+// Fill per-job free-text answers and the cover letter. Conservative: only empty
+// fields, unique question match, never sensitive questions. One field per call,
+// mirroring the Review apply loop and reusing discover() for the actual fill.
+async function fillJobData(target,job){
+ const [{result:page}]=await chrome.scripting.executeScript({target,func:discover})
+ const norm=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()
+ const sensitive=q=>/race|ethnic|gender|sexual|disabil|veteran|religio|orientation|pronoun|health|nationalit|citizen|visa|sponsor|authori|right to work|eligib|immigration|salary|compensation|\bpay\b|\bgpa\b|reference|password/i.test(q)
+ const answers=[...(job.answers||[])]
+ if(job.cover&&job.cover.text)answers.push({q:'cover letter',value:job.cover.text})
+ let text=0
+ for(const a of answers){
+  if(!a||typeof a.value!=='string'||!a.value.trim()||sensitive(a.q))continue
+  const want=norm(a.q)
+  if(want.length<6)continue
+  const hits=page.fields.filter(f=>{const fq=norm(f.q);return fq===want||fq.includes(want)||want.includes(fq)})
+  if(hits.length!==1)continue
+  const f=hits[0]
+  if(sensitive(f.q))continue
+  if(f.options.length&&!f.options.includes(a.value))continue
+  const [{result}]=await chrome.scripting.executeScript({target,func:discover,args:[{url:page.url,key:f.key,value:a.value}]})
+  if(result==='Filled'||result==='Verify selection')text++
+ }
+ let file=''
+ if(job.cover&&job.cover.base64){
+  try{
+   const [{result}]=await chrome.scripting.executeScript({target,func:attachCover,args:[job.cover]})
+   if(result)file=' '+result
+  }catch{file=' Cover-letter file could not be attached; add it manually.'}
+ }
+ return {text:'Filled '+text+' written field'+(text===1?'':'s')+'.',file}
+}
+
+// Attach a cover-letter PDF to a single empty cover-letter file input.
+function attachCover(cover){
+ const clean=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim()
+ const labelOf=el=>{
+  const group=el.closest('.file-upload,[role=group],fieldset,.application--field,.ashby-application-form-field-entry,[class*="field"]')
+  const id=el.getAttribute('aria-labelledby')||group?.getAttribute('aria-labelledby')
+  const wrap=el.labels?.[0]
+  return clean((id&&document.getElementById(id)?.textContent)||wrap?.textContent||group?.querySelector('legend,.upload-label,.ashby-application-form-question-title,label')?.textContent||el.getAttribute('aria-label')||'')
+ }
+ const targets=[...document.querySelectorAll('input[type=file]')].filter(el=>{
+  if(el.matches(':disabled')||el.files.length)return false
+  const idn=clean(el.id+' '+el.name)
+  if(/resume|transcript|\bcv\b/.test(idn))return false
+  if(/cover/.test(idn))return true
+  const t=labelOf(el)
+  return /cover|^letter$|motivation/.test(t)&&!/resume|cv|transcript|portfolio|photo/.test(t)
+ })
+ if(targets.length!==1)return targets.length?'Cover letter: more than one field found; attach manually.':''
+ try{
+  const transfer=new DataTransfer()
+  transfer.items.add(new File([Uint8Array.from(atob(cover.base64),c=>c.charCodeAt(0))],cover.name||'cover_letter.pdf',{type:'application/pdf'}))
+  targets[0].files=transfer.files
+  for(const type of ['input','change'])targets[0].dispatchEvent(new Event(type,{bubbles:true}))
+  return 'Cover-letter PDF attached \u2014 check the site accepted it.'
+ }catch{return 'Cover-letter file could not be attached; add it manually.'}
 }
